@@ -26,13 +26,13 @@ object AsmoIcons {
         strokeIcon("AsmoChevronLeft") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2.15f,
+                strokeLineWidth = 2.3f,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round,
             ) {
-                moveTo(15f, 5.5f)
-                lineTo(8.5f, 12f)
-                lineTo(15f, 18.5f)
+                moveTo(15f, 5f)
+                lineTo(8f, 12f)
+                lineTo(15f, 19f)
             }
         }
     }
@@ -41,13 +41,13 @@ object AsmoIcons {
         strokeIcon("AsmoChevronRight") {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2.15f,
+                strokeLineWidth = 2.3f,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round,
             ) {
-                moveTo(9f, 5.5f)
-                lineTo(15.5f, 12f)
-                lineTo(9f, 18.5f)
+                moveTo(9f, 5f)
+                lineTo(16f, 12f)
+                lineTo(9f, 19f)
             }
         }
     }
@@ -369,6 +369,43 @@ object AsmoIcons {
                 moveTo(16.75f, 14f)
                 arcToRelative(2.75f, 2.75f, 0f, isMoreThanHalf = true, isPositiveArc = false, 0f, 5.5f)
                 arcToRelative(2.75f, 2.75f, 0f, isMoreThanHalf = true, isPositiveArc = false, 0f, -5.5f)
+            }
+        }
+    }
+
+    val LinkedDevices: ImageVector by lazy {
+        strokeIcon("AsmoLinkedDevices") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                // Desktop / laptop screen outline behind on left/top
+                moveTo(14f, 15.5f)
+                horizontalLineTo(4f)
+                arcToRelative(1.3f, 1.3f, 0f, isMoreThanHalf = false, isPositiveArc = true, -1.3f, -1.3f)
+                verticalLineTo(6.3f)
+                arcToRelative(1.3f, 1.3f, 0f, isMoreThanHalf = false, isPositiveArc = true, 1.3f, -1.3f)
+                horizontalLineTo(17.5f)
+                arcToRelative(1.3f, 1.3f, 0f, isMoreThanHalf = false, isPositiveArc = true, 1.3f, 1.3f)
+                verticalLineTo(8.8f)
+                // Laptop base line
+                moveTo(2f, 18.2f)
+                horizontalLineTo(12.2f)
+                // Overlapping smartphone outline on right
+                moveTo(15.5f, 10.5f)
+                horizontalLineTo(20f)
+                arcToRelative(1.2f, 1.2f, 0f, isMoreThanHalf = false, isPositiveArc = true, 1.2f, 1.2f)
+                verticalLineTo(19f)
+                arcToRelative(1.2f, 1.2f, 0f, isMoreThanHalf = false, isPositiveArc = true, -1.2f, 1.2f)
+                horizontalLineTo(15.5f)
+                arcToRelative(1.2f, 1.2f, 0f, isMoreThanHalf = false, isPositiveArc = true, -1.2f, -1.2f)
+                verticalLineTo(11.7f)
+                arcToRelative(1.2f, 1.2f, 0f, isMoreThanHalf = false, isPositiveArc = true, 1.2f, -1.2f)
+                close()
+                moveTo(17.2f, 18f)
+                horizontalLineTo(18.3f)
             }
         }
     }

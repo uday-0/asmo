@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.asmo.browser.ui.theme.GeistFontFamily
 import com.asmo.browser.ui.theme.LocalLucentPalette
+import com.asmo.browser.ui.theme.LocalLucentPrivateMode
 import com.asmo.browser.ui.theme.LucentCapsule
 import com.asmo.browser.ui.theme.LucentDialogSurface
 import com.asmo.browser.updater.ReleaseInfo
@@ -94,10 +95,12 @@ fun UpdateDialog(
                 onSecondaryClick = onDismiss,
             ) {
                 val palette = LocalLucentPalette.current
+                val isPrivateMode = LocalLucentPrivateMode.current
+                val activeAccent = palette.activeAccent(isPrivateMode)
                 val progress = state.progress
                 if (progress == null) {
                     LinearProgressIndicator(
-                        color = palette.accent,
+                        color = activeAccent,
                         trackColor = palette.subtleControlFill,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -107,7 +110,7 @@ fun UpdateDialog(
                 } else {
                     LinearProgressIndicator(
                         progress = { progress },
-                        color = palette.accent,
+                        color = activeAccent,
                         trackColor = palette.subtleControlFill,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -149,6 +152,8 @@ private fun LucentAlertModal(
     body: @Composable () -> Unit,
 ) {
     val palette = LocalLucentPalette.current
+    val isPrivateMode = LocalLucentPrivateMode.current
+    val activeAccent = palette.activeAccent(isPrivateMode)
     Dialog(onDismissRequest = onDismiss) {
         LucentDialogSurface(modifier = Modifier.fillMaxWidth()) {
             Column(
@@ -189,7 +194,7 @@ private fun LucentAlertModal(
                         Spacer(modifier = Modifier.width(10.dp))
                         LucentCapsule(
                             onClick = onConfirm,
-                            fillColorOverride = palette.accent,
+                            fillColorOverride = activeAccent,
                             borderColorOverride = Color.Transparent,
                             modifier = Modifier.height(42.dp),
                         ) {

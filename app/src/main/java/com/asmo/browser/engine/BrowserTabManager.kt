@@ -167,14 +167,6 @@ class BrowserTabManager(
             switchTab(tabs[targetIndex].id)
             return true
         }
-        if (delta > 0 && currentIndex == tabs.lastIndex) {
-            createTab(
-                initialUrl = "",
-                isPrivate = state.isPrivateMode,
-                switchToNew = true,
-            )
-            return true
-        }
         return false
     }
 

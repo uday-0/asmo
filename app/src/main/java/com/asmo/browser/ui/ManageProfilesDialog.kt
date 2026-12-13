@@ -44,6 +44,7 @@ import com.asmo.browser.ui.components.AsmoIcons
 import com.asmo.browser.ui.components.GeometricProfileIcon
 import com.asmo.browser.ui.theme.GeistFontFamily
 import com.asmo.browser.ui.theme.LocalLucentPalette
+import com.asmo.browser.ui.theme.LocalLucentPrivateMode
 import com.asmo.browser.ui.theme.LucentCapsule
 import com.asmo.browser.ui.theme.LucentDialogSurface
 
@@ -54,6 +55,7 @@ fun CreateProfileDialog(
     onDismiss: () -> Unit,
 ) {
     val palette = LocalLucentPalette.current
+    val isPrivateMode = LocalLucentPrivateMode.current
     var name by remember { mutableStateOf("") }
     var selectedIcon by remember { mutableStateOf(ProfileIconKey.RING) }
     var selectedTint by remember { mutableLongStateOf(BrowserProfile.ACCENT_OPTIONS.first()) }
@@ -82,7 +84,7 @@ fun CreateProfileDialog(
                         .fillMaxWidth()
                         .clip(CircleShape)
                         .background(palette.subtleControlFill)
-                        .border(0.75.dp, palette.hairlineBorder, CircleShape)
+                        .border(0.75.dp, palette.hairlineBorder(isPrivateMode), CircleShape)
                         .padding(horizontal = 16.dp, vertical = 13.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {

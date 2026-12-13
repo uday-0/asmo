@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import com.asmo.browser.engine.BrowserTab
 import com.asmo.browser.ui.theme.GeistFontFamily
 import com.asmo.browser.ui.theme.LocalLucentPalette
+import com.asmo.browser.ui.theme.LocalLucentPrivateMode
 import com.asmo.browser.ui.theme.LucentDialogSurface
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -49,6 +50,7 @@ fun MoreActionsMenu(
     onCheckUpdates: () -> Unit,
 ) {
     val palette = LocalLucentPalette.current
+    val isPrivateMode = LocalLucentPrivateMode.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val canShare = activeTab != null && !activeTab.isHomeScreen && activeTab.url.isNotBlank()
 
@@ -175,7 +177,7 @@ fun MoreActionsMenu(
                                 onCheckedChange = { onToggleDesktopMode() },
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = Color.White,
-                                    checkedTrackColor = palette.accent,
+                                    checkedTrackColor = palette.activeAccent(isPrivateMode),
                                     uncheckedThumbColor = palette.secondaryText,
                                     uncheckedTrackColor = palette.subtleControlFill,
                                 ),
@@ -215,6 +217,7 @@ private fun QuickMenuTile(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLucentPalette.current
+    val isPrivateMode = LocalLucentPrivateMode.current
     val contentColor = if (enabled) palette.primaryText else palette.secondaryText.copy(alpha = 0.45f)
 
     Column(
@@ -239,7 +242,7 @@ private fun QuickMenuTile(
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(palette.accent)
+                        .background(palette.activeAccent(isPrivateMode))
                         .padding(horizontal = 5.dp, vertical = 1.dp),
                 ) {
                     Text(

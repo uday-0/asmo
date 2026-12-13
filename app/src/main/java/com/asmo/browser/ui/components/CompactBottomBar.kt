@@ -41,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,7 +52,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -84,12 +84,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.asmo.browser.engine.BrowserTab
 import com.asmo.browser.ui.theme.GeistFontFamily
 import com.asmo.browser.ui.theme.LocalLucentPalette
+import com.asmo.browser.ui.theme.LocalLucentPrivateMode
 import com.asmo.browser.ui.theme.LucentCapsule
 import com.asmo.browser.ui.theme.LucentCircleButton
 import com.asmo.browser.ui.theme.LucentMotion
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -97,6 +100,12 @@ enum class BottomBarMode {
     EXPANDED_BAR,
     COLLAPSED_PILL,
     EDITING_URL,
+}
+
+@Stable
+class BottomGestureBridge {
+    var horizontalSwipeFraction by mutableFloatStateOf(0f)
+    var overviewPullProgress by mutableFloatStateOf(0f)
 }
 
 private enum class CapsuleDragAxis {
@@ -112,6 +121,7 @@ fun CompactBottomBar(
     tabIndex: Int,
     isPrivateMode: Boolean,
     mode: BottomBarMode,
+    gestureBridge: BottomGestureBridge,
     onExpandFromCollapsed: () -> Unit,
     onBeginEditAddress: () -> Unit,
     onCancelEditAddress: () -> Unit,
@@ -120,13 +130,13 @@ fun CompactBottomBar(
     onForward: () -> Unit,
     onReloadOrStop: () -> Unit,
     onSwitchAdjacentTab: (Int) -> Boolean,
+    onPrepareOverviewPreview: () -> Unit,
     onOpenTabOverview: () -> Unit,
     onOpenMoreMenu: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val isEditing = mode == BottomBarMode.EDITING_URL
 
-    // Symmetrical 16.dp outer spacing on left, right, and bottom above navigation bar
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -160,12 +170,14 @@ fun CompactBottomBar(
                     tabIndex = tabIndex,
                     isPrivateMode = isPrivateMode,
                     isCollapsed = mode == BottomBarMode.COLLAPSED_PILL,
+                    gestureBridge = gestureBridge,
                     onExpandFromCollapsed = onExpandFromCollapsed,
                     onTapCenterExpanded = onBeginEditAddress,
                     onBack = onBack,
                     onForward = onForward,
                     onReloadOrStop = onReloadOrStop,
                     onSwitchAdjacentTab = onSwitchAdjacentTab,
+                    onPrepareOverviewPreview = onPrepareOverviewPreview,
                     onOpenTabOverview = onOpenTabOverview,
                     onOpenMoreMenu = onOpenMoreMenu,
                 )
@@ -181,12 +193,14 @@ private fun LucentThreeStateBar(
     tabIndex: Int,
     isPrivateMode: Boolean,
     isCollapsed: Boolean,
+    gestureBridge: BottomGestureBridge,
     onExpandFromCollapsed: () -> Unit,
     onTapCenterExpanded: () -> Unit,
     onBack: () -> Unit,
     onForward: () -> Unit,
     onReloadOrStop: () -> Unit,
     onSwitchAdjacentTab: (Int) -> Boolean,
+    onPrepareOverviewPreview: () -> Unit,
     onOpenTabOverview: () -> Unit,
     onOpenMoreMenu: () -> Unit,
 ) {
@@ -217,11 +231,14 @@ private fun LucentThreeStateBar(
     val canGoBack = activeTab?.canGoBack == true
     val canGoForward = activeTab?.canGoForward == true
 
+    // Side capsules fade gently when lifting center capsule to Tab Overview
+    val liftAlphaFade = (1f - gestureBridge.overviewPullProgress * 1.6f).coerceIn(0f, 1f)
+
     BoxWithConstraints(
         modifier = Modifier.fillMaxWidth(),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        val expandedLeftWidth = 92.dp
+        val expandedLeftWidth = 96.dp
         val expandedRightSize = 56.dp
         val expandedGap = 10.dp
         val expandedCenterWidth = (maxWidth - expandedLeftWidth - expandedRightSize - expandedGap * 2)
@@ -234,7 +251,7 @@ private fun LucentThreeStateBar(
         val currentLeftWidth = lerp(expandedLeftWidth, 0.dp, collapseProgress)
         val currentRightWidth = lerp(expandedRightSize, 0.dp, collapseProgress)
         val currentGap = lerp(expandedGap, 0.dp, collapseProgress)
-        val sideAlpha = (1f - collapseProgress * 2.1f).coerceIn(0f, 1f)
+        val sideAlpha = ((1f - collapseProgress * 2.1f).coerceIn(0f, 1f)) * liftAlphaFade
         val sideScale = 1f - collapseProgress * 0.24f
 
         Row(
@@ -242,7 +259,7 @@ private fun LucentThreeStateBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
-            // Left stadium Lucent pill (< >)
+            // Left stadium Lucent pill (< >) with larger 25.dp chevrons
             if (currentLeftWidth > 1.dp) {
                 LucentCapsule(
                     modifier = Modifier
@@ -270,7 +287,7 @@ private fun LucentThreeStateBar(
                         Box(
                             modifier = Modifier
                                 .width(0.75.dp)
-                                .height(20.dp)
+                                .height(22.dp)
                                 .background(palette.hairlineDivider),
                         )
                         NavIconButton(
@@ -287,7 +304,7 @@ private fun LucentThreeStateBar(
                 Spacer(modifier = Modifier.width(currentGap))
             }
 
-            // Center URL / Carousel Pill
+            // Center URL Carousel Pill rendered above side pills so hold/lift/glide never clip
             SwipeableUrlCarousel(
                 tabs = tabs,
                 activeTab = activeTab,
@@ -295,13 +312,16 @@ private fun LucentThreeStateBar(
                 isPrivateMode = isPrivateMode,
                 isCollapsed = isCollapsed,
                 collapseProgress = collapseProgress,
+                gestureBridge = gestureBridge,
                 onExpandFromCollapsed = onExpandFromCollapsed,
                 onTapCenterExpanded = onTapCenterExpanded,
                 onTapSecurityBadge = onOpenMoreMenu,
                 onReloadOrStop = onReloadOrStop,
                 onSwitchAdjacentTab = onSwitchAdjacentTab,
+                onPrepareOverviewPreview = onPrepareOverviewPreview,
                 onOpenTabOverview = onOpenTabOverview,
                 modifier = Modifier
+                    .zIndex(2f)
                     .width(currentCenterWidth)
                     .height(currentCenterHeight),
             )
@@ -326,7 +346,7 @@ private fun LucentThreeStateBar(
                         imageVector = AsmoIcons.MoreHoriz,
                         contentDescription = "More actions",
                         tint = palette.primaryText,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(24.dp),
                     )
                 }
             }
@@ -350,7 +370,7 @@ private fun NavIconButton(
 
     Box(
         modifier = Modifier
-            .size(width = 38.dp, height = 44.dp)
+            .size(width = 40.dp, height = 46.dp)
             .clip(CircleShape)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -359,7 +379,7 @@ private fun NavIconButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = palette.primaryText.copy(alpha = iconAlpha),
-            modifier = Modifier.size(19.dp),
+            modifier = Modifier.size(25.dp),
         )
     }
 }
@@ -372,11 +392,13 @@ private fun SwipeableUrlCarousel(
     isPrivateMode: Boolean,
     isCollapsed: Boolean,
     collapseProgress: Float,
+    gestureBridge: BottomGestureBridge,
     onExpandFromCollapsed: () -> Unit,
     onTapCenterExpanded: () -> Unit,
     onTapSecurityBadge: () -> Unit,
     onReloadOrStop: () -> Unit,
     onSwitchAdjacentTab: (Int) -> Boolean,
+    onPrepareOverviewPreview: () -> Unit,
     onOpenTabOverview: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -385,25 +407,34 @@ private fun SwipeableUrlCarousel(
     val viewConfig = LocalViewConfiguration.current
     val scope = rememberCoroutineScope()
 
-    val latestTabs by rememberUpdatedState(tabs)
+    val latestTabCount by rememberUpdatedState(tabs.size)
     val latestTabIndex by rememberUpdatedState(tabIndex)
     val latestCollapsed by rememberUpdatedState(isCollapsed)
     val latestOnSwitchTab by rememberUpdatedState(onSwitchAdjacentTab)
+    val latestOnPreparePreview by rememberUpdatedState(onPrepareOverviewPreview)
     val latestOnOpenOverview by rememberUpdatedState(onOpenTabOverview)
 
     val dragX = remember { Animatable(0f) }
     val dragY = remember { Animatable(0f) }
+    val holdScale = remember { Animatable(1f) }
+    val holdGlow = remember { Animatable(0f) }
+
     var slotWidthPx by remember { mutableFloatStateOf(0f) }
     var isDragging by remember { mutableStateOf(false) }
+    var isHoldActivated by remember { mutableStateOf(false) }
 
-    val gapPx = with(density) { 12.dp.toPx() }
-    val velocityThresholdPxPerSec = with(density) { 520.dp.toPx() }
-    val verticalCommitPx = with(density) { 52.dp.toPx() }
+    val gapPx = with(density) { 14.dp.toPx() }
+    val maxBoundaryNudgePx = with(density) { 2.5.dp.toPx() }
+    val boundaryGlowRangePx = with(density) { 64.dp.toPx() }
+    val boundaryHapticTriggerPx = with(density) { 16.dp.toPx() }
+    val holdLiftCommitPx = with(density) { 72.dp.toPx() }
+    val horizontalVelocityThreshold = with(density) { 520.dp.toPx() }
+    val verticalVelocityThreshold = with(density) { 460.dp.toPx() }
     val touchSlop = viewConfig.touchSlop
 
+    // NO clipToBounds() so carousel glide and upward lift move freely across the screen!
     Box(
         modifier = modifier
-            .clipToBounds()
             .onSizeChanged { slotWidthPx = it.width.toFloat() }
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -412,9 +443,23 @@ private fun SwipeableUrlCarousel(
                     var axis = CapsuleDragAxis.NONE
                     var totalDx = 0f
                     var totalDy = 0f
-                    var crossedVertical = false
+                    var firedBoundaryHaptic = false
+                    var firedVerticalThresholdHaptic = false
                     val velocityTracker = VelocityTracker()
                     velocityTracker.addPosition(down.uptimeMillis, down.position)
+
+                    isHoldActivated = false
+                    val holdTimerJob = scope.launch {
+                        delay(180L)
+                        if (axis == CapsuleDragAxis.NONE) {
+                            isHoldActivated = true
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            latestOnPreparePreview()
+                            gestureBridge.overviewPullProgress = 0.08f
+                            launch { holdScale.animateTo(1.055f, LucentMotion.bubblySpring()) }
+                            launch { holdGlow.animateTo(1f, LucentMotion.bubblySpring()) }
+                        }
+                    }
 
                     while (true) {
                         val event = awaitPointerEvent()
@@ -427,14 +472,23 @@ private fun SwipeableUrlCarousel(
                         velocityTracker.addPosition(change.uptimeMillis, change.position)
 
                         if (axis == CapsuleDragAxis.NONE) {
-                            if (abs(totalDx) > touchSlop || abs(totalDy) > touchSlop) {
-                                axis = when {
-                                    !latestCollapsed && abs(totalDx) >= abs(totalDy) -> CapsuleDragAxis.HORIZONTAL
-                                    totalDy < 0f -> CapsuleDragAxis.VERTICAL_UP
-                                    else -> CapsuleDragAxis.NONE
-                                }
-                                if (axis != CapsuleDragAxis.NONE) {
+                            if (isHoldActivated && totalDy < -4f) {
+                                axis = CapsuleDragAxis.VERTICAL_UP
+                                isDragging = true
+                            } else if (!isHoldActivated && (abs(totalDx) > touchSlop || abs(totalDy) > touchSlop)) {
+                                holdTimerJob.cancel()
+                                if (!latestCollapsed && abs(totalDx) >= abs(totalDy)) {
+                                    axis = CapsuleDragAxis.HORIZONTAL
                                     isDragging = true
+                                } else if (totalDy < -touchSlop && abs(totalDy) > abs(totalDx)) {
+                                    axis = CapsuleDragAxis.VERTICAL_UP
+                                    isDragging = true
+                                    isHoldActivated = true
+                                    latestOnPreparePreview()
+                                    scope.launch {
+                                        holdScale.animateTo(1.055f, LucentMotion.bubblySpring())
+                                        holdGlow.animateTo(1f, LucentMotion.bubblySpring())
+                                    }
                                 }
                             }
                         }
@@ -442,143 +496,210 @@ private fun SwipeableUrlCarousel(
                         when (axis) {
                             CapsuleDragAxis.HORIZONTAL -> {
                                 change.consume()
-                                val cannotGoLeft = totalDx > 0f && latestTabIndex <= 0
-                                val offset = if (cannotGoLeft) {
-                                    totalDx * 0.24f
+                                val hasValidTarget = if (totalDx > 0f) {
+                                    latestTabIndex > 0
                                 } else {
-                                    totalDx.coerceIn(
-                                        -(slotWidthPx + gapPx).coerceAtLeast(1f),
-                                        (slotWidthPx + gapPx).coerceAtLeast(1f),
-                                    )
+                                    latestTabIndex >= 0 && latestTabIndex < latestTabCount - 1
                                 }
-                                scope.launch { dragX.snapTo(offset) }
+
+                                val stride = (slotWidthPx + gapPx).coerceAtLeast(1f)
+                                if (hasValidTarget) {
+                                    val clamped = totalDx.coerceIn(-stride, stride)
+                                    val fraction = (clamped / stride).coerceIn(-1f, 1f)
+                                    gestureBridge.horizontalSwipeFraction = fraction
+                                    scope.launch {
+                                        dragX.snapTo(clamped)
+                                        holdGlow.snapTo((abs(fraction) * 0.45f).coerceIn(0f, 0.45f))
+                                    }
+                                } else {
+                                    // Boundary: anchor pill in place (<=2.5dp micro-nudge) and glow glass
+                                    gestureBridge.horizontalSwipeFraction = 0f
+                                    val nudge = (totalDx * 0.04f).coerceIn(-maxBoundaryNudgePx, maxBoundaryNudgePx)
+                                    val boundaryStrength = (abs(totalDx) / boundaryGlowRangePx).coerceIn(0f, 1f)
+                                    if (!firedBoundaryHaptic && abs(totalDx) >= boundaryHapticTriggerPx) {
+                                        firedBoundaryHaptic = true
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    scope.launch {
+                                        dragX.snapTo(nudge)
+                                        holdGlow.snapTo(boundaryStrength)
+                                    }
+                                }
                             }
 
                             CapsuleDragAxis.VERTICAL_UP -> {
                                 change.consume()
-                                val offsetY = totalDy.coerceAtMost(0f) * 0.65f
-                                if (!crossedVertical && abs(offsetY) >= verticalCommitPx) {
-                                    crossedVertical = true
+                                val offsetY = totalDy.coerceAtMost(0f)
+                                val pullFraction = (abs(offsetY) / holdLiftCommitPx).coerceIn(0.08f, 1.25f)
+                                if (!firedVerticalThresholdHaptic && abs(offsetY) >= holdLiftCommitPx) {
+                                    firedVerticalThresholdHaptic = true
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
-                                scope.launch { dragY.snapTo(offsetY) }
+                                gestureBridge.overviewPullProgress = pullFraction
+                                scope.launch {
+                                    dragY.snapTo(offsetY)
+                                }
                             }
 
                             CapsuleDragAxis.NONE -> Unit
                         }
                     }
 
-                    if (axis == CapsuleDragAxis.HORIZONTAL) {
-                        val velocityX = velocityTracker.calculateVelocity().x
-                        val stride = (slotWidthPx + gapPx).coerceAtLeast(1f)
-                        val threshold = slotWidthPx * 0.28f
-                        val currentOffset = dragX.value
+                    holdTimerJob.cancel()
 
-                        val switchDelta = when {
-                            (currentOffset <= -threshold || velocityX <= -velocityThresholdPxPerSec) &&
-                                currentOffset < 0f -> 1
-                            latestTabIndex > 0 &&
-                                (currentOffset >= threshold || velocityX >= velocityThresholdPxPerSec) &&
-                                currentOffset > 0f -> -1
-                            else -> 0
+                    when {
+                        axis == CapsuleDragAxis.HORIZONTAL -> {
+                            val velocityX = velocityTracker.calculateVelocity().x
+                            val stride = (slotWidthPx + gapPx).coerceAtLeast(1f)
+                            val threshold = slotWidthPx * 0.28f
+                            val currentOffset = dragX.value
+
+                            val switchDelta = when {
+                                latestTabIndex < latestTabCount - 1 &&
+                                    currentOffset < 0f &&
+                                    (currentOffset <= -threshold || velocityX <= -horizontalVelocityThreshold) -> 1
+                                latestTabIndex > 0 &&
+                                    currentOffset > 0f &&
+                                    (currentOffset >= threshold || velocityX >= horizontalVelocityThreshold) -> -1
+                                else -> 0
+                            }
+
+                            scope.launch {
+                                val settleSpec = spring<Float>(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = 520f,
+                                )
+                                if (switchDelta > 0) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    gestureBridge.horizontalSwipeFraction = -1f
+                                    dragX.animateTo(-stride, settleSpec, initialVelocity = velocityX)
+                                    latestOnSwitchTab(1)
+                                    dragX.snapTo(0f)
+                                    holdGlow.snapTo(0f)
+                                    gestureBridge.horizontalSwipeFraction = 0f
+                                } else if (switchDelta < 0) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    gestureBridge.horizontalSwipeFraction = 1f
+                                    dragX.animateTo(stride, settleSpec, initialVelocity = velocityX)
+                                    latestOnSwitchTab(-1)
+                                    dragX.snapTo(0f)
+                                    holdGlow.snapTo(0f)
+                                    gestureBridge.horizontalSwipeFraction = 0f
+                                } else {
+                                    gestureBridge.horizontalSwipeFraction = 0f
+                                    launch { dragX.animateTo(0f, LucentMotion.bubblySpring()) }
+                                    launch { holdGlow.animateTo(0f, LucentMotion.bubblySpring()) }
+                                }
+                                isDragging = false
+                                isHoldActivated = false
+                            }
                         }
 
-                        scope.launch {
-                            val settleSpec = spring<Float>(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = 520f,
-                            )
-                            if (switchDelta > 0) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                dragX.animateTo(
-                                    targetValue = -stride,
-                                    animationSpec = settleSpec,
-                                    initialVelocity = velocityX,
-                                )
-                                latestOnSwitchTab(1)
-                                dragX.snapTo(0f)
-                            } else if (switchDelta < 0) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                dragX.animateTo(
-                                    targetValue = stride,
-                                    animationSpec = settleSpec,
-                                    initialVelocity = velocityX,
-                                )
-                                latestOnSwitchTab(-1)
-                                dragX.snapTo(0f)
-                            } else {
-                                dragX.animateTo(0f, LucentMotion.snappySpring())
+                        axis == CapsuleDragAxis.VERTICAL_UP || isHoldActivated -> {
+                            val velocityY = velocityTracker.calculateVelocity().y
+                            val currentDragY = dragY.value
+                            val shouldCommitOverview = axis == CapsuleDragAxis.VERTICAL_UP &&
+                                (currentDragY <= -holdLiftCommitPx ||
+                                    (velocityY <= -verticalVelocityThreshold && currentDragY < -holdLiftCommitPx * 0.25f))
+
+                            scope.launch {
+                                if (shouldCommitOverview) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    latestOnOpenOverview()
+                                }
+                                launch { dragY.animateTo(0f, LucentMotion.snappySpring()) }
+                                launch { holdScale.animateTo(1f, LucentMotion.bubblySpring()) }
+                                launch { holdGlow.animateTo(0f, LucentMotion.bubblySpring()) }
+                                gestureBridge.overviewPullProgress = 0f
+                                isDragging = false
+                                isHoldActivated = false
                             }
-                            isDragging = false
                         }
-                    } else if (axis == CapsuleDragAxis.VERTICAL_UP) {
-                        val finalY = dragY.value
-                        scope.launch {
-                            if (finalY <= -verticalCommitPx) {
-                                latestOnOpenOverview()
-                            }
-                            dragY.animateTo(0f, LucentMotion.snappySpring())
+
+                        else -> {
                             isDragging = false
+                            isHoldActivated = false
                         }
-                    } else {
-                        isDragging = false
                     }
                 }
             },
         contentAlignment = Alignment.Center,
     ) {
         val currentOffset = dragX.value
-        val stride = slotWidthPx + gapPx
+        val stride = (slotWidthPx + gapPx).coerceAtLeast(1f)
+        val dragProgress = (abs(currentOffset) / stride).coerceIn(0f, 1f)
 
-        // Adjacent incoming capsule for synchronized horizontal carousel
-        if (currentOffset > 1f && tabIndex > 0 && slotWidthPx > 0f) {
+        // Incoming adjacent capsule gliding smoothly into center (only for valid neighbor tabs)
+        if (currentOffset > 2f && tabIndex > 0 && slotWidthPx > 0f) {
             val prevTab = tabs.getOrNull(tabIndex - 1)
             if (prevTab != null) {
+                val incomingAlpha = (dragProgress * 1.18f).coerceIn(0f, 1f)
+                val incomingScale = 0.88f + 0.12f * dragProgress
                 CarouselUrlCapsuleItem(
                     tab = prevTab,
                     isPrivateMode = isPrivateMode,
-                    isNewTabPreview = false,
                     collapseProgress = 0f,
                     isCollapsed = false,
                     isInteractive = false,
+                    scaleMultiplier = incomingScale,
+                    glowIntensity = 0.2f * dragProgress,
                     onTapCenter = {},
                     onTapSecurityBadge = {},
                     onReloadOrStop = {},
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            translationX = currentOffset - stride
+                            translationX = currentOffset - stride * 0.85f
+                            alpha = incomingAlpha
                         },
                 )
             }
-        } else if (currentOffset < -1f && slotWidthPx > 0f) {
-            val nextTab = if (tabIndex in 0 until tabs.lastIndex) tabs[tabIndex + 1] else null
+        } else if (currentOffset < -2f && tabIndex in 0 until tabs.lastIndex && slotWidthPx > 0f) {
+            val nextTab = tabs[tabIndex + 1]
+            val incomingAlpha = (dragProgress * 1.18f).coerceIn(0f, 1f)
+            val incomingScale = 0.88f + 0.12f * dragProgress
             CarouselUrlCapsuleItem(
                 tab = nextTab,
                 isPrivateMode = isPrivateMode,
-                isNewTabPreview = nextTab == null,
                 collapseProgress = 0f,
                 isCollapsed = false,
                 isInteractive = false,
+                scaleMultiplier = incomingScale,
+                glowIntensity = 0.2f * dragProgress,
                 onTapCenter = {},
                 onTapSecurityBadge = {},
                 onReloadOrStop = {},
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        translationX = currentOffset + stride
+                        translationX = currentOffset + stride * 0.85f
+                        alpha = incomingAlpha
                     },
             )
         }
 
-        // Active tab's capsule
+        // Active tab URL capsule with soft alpha feather near side icons and upward slide freedom
+        val hasValidSwipeNeighbor = (currentOffset > 0f && tabIndex > 0) ||
+            (currentOffset < 0f && tabIndex in 0 until tabs.lastIndex)
+        val outgoingAlpha = if (hasValidSwipeNeighbor) {
+            (1f - dragProgress * 1.18f).coerceIn(0f, 1f)
+        } else {
+            1f
+        }
+        val outgoingScale = if (hasValidSwipeNeighbor) {
+            1f - dragProgress * 0.08f
+        } else {
+            holdScale.value
+        }
+
         CarouselUrlCapsuleItem(
             tab = activeTab,
             isPrivateMode = isPrivateMode,
-            isNewTabPreview = false,
             collapseProgress = collapseProgress,
             isCollapsed = isCollapsed,
-            isInteractive = !isDragging,
+            isInteractive = !isDragging && !isHoldActivated,
+            scaleMultiplier = outgoingScale,
+            glowIntensity = holdGlow.value,
             onTapCenter = {
                 if (isCollapsed) {
                     onExpandFromCollapsed()
@@ -593,6 +714,7 @@ private fun SwipeableUrlCarousel(
                 .graphicsLayer {
                     translationX = currentOffset
                     translationY = dragY.value
+                    alpha = outgoingAlpha
                 },
         )
     }
@@ -602,10 +724,11 @@ private fun SwipeableUrlCarousel(
 private fun CarouselUrlCapsuleItem(
     tab: BrowserTab?,
     isPrivateMode: Boolean,
-    isNewTabPreview: Boolean,
     collapseProgress: Float,
     isCollapsed: Boolean,
     isInteractive: Boolean,
+    scaleMultiplier: Float,
+    glowIntensity: Float,
     onTapCenter: () -> Unit,
     onTapSecurityBadge: () -> Unit,
     onReloadOrStop: () -> Unit,
@@ -613,42 +736,36 @@ private fun CarouselUrlCapsuleItem(
 ) {
     val palette = LocalLucentPalette.current
 
-    val capsuleFillOverride = if (isPrivateMode) {
-        if (palette.isDark) Color(0xCC282534) else Color(0xDEE6E3F5)
-    } else {
-        null
-    }
-
     val url = tab?.url.orEmpty()
     val isHome = tab?.isHomeScreen != false
     val isHttps = url.startsWith("https://", ignoreCase = true)
-    val isLoading = tab?.isLoading == true && !isHome
-    val labelText = when {
-        isNewTabPreview -> "New Tab"
-        isHome -> "Search or enter URL"
-        else -> tab?.displayDomain ?: "Search or enter URL"
+    val isLoading = tab != null && tab.isLoading && !isHome
+    val labelText = if (isHome) {
+        "Search or enter URL"
+    } else {
+        tab.displayDomain
     }
 
     val accessoryAlpha = (1f - collapseProgress * 2.4f).coerceIn(0f, 1f)
     val showAccessories = accessoryAlpha > 0.05f && !isCollapsed
     val animatedProgress by animateFloatAsState(
-        targetValue = if (isLoading && tab != null) tab.loadingProgress.coerceIn(0.06f, 1f) else 0f,
+        targetValue = if (isLoading) tab.loadingProgress.coerceIn(0.06f, 1f) else 0f,
         animationSpec = LucentMotion.snappySpring(),
         label = "lucentCapsuleProgress",
     )
 
     LucentCapsule(
         modifier = modifier,
-        fillColorOverride = capsuleFillOverride,
+        scaleMultiplier = scaleMultiplier,
+        glowIntensity = glowIntensity,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = lerp(10.dp, 14.dp, collapseProgress)),
+                    .padding(horizontal = lerp(12.dp, 14.dp, collapseProgress)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Left security / search / new-tab badge (fades & collapses smoothly on scroll down)
                 if (showAccessories) {
                     Box(
                         modifier = Modifier
@@ -656,14 +773,13 @@ private fun CarouselUrlCapsuleItem(
                             .graphicsLayer { alpha = accessoryAlpha }
                             .clip(CircleShape)
                             .clickable(
-                                enabled = isInteractive && !isNewTabPreview,
+                                enabled = isInteractive,
                                 onClick = onTapSecurityBadge,
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = when {
-                                isNewTabPreview -> AsmoIcons.Plus
                                 isPrivateMode -> AsmoIcons.PrivateMask
                                 isHome -> AsmoIcons.Search
                                 isHttps -> AsmoIcons.Lock
@@ -674,17 +790,12 @@ private fun CarouselUrlCapsuleItem(
                                 isHome -> "Search"
                                 else -> "Page info"
                             },
-                            tint = when {
-                                isNewTabPreview -> palette.accent
-                                isPrivateMode -> palette.privateAccent
-                                else -> palette.secondaryText
-                            },
-                            modifier = Modifier.size(16.dp),
+                            tint = if (isPrivateMode) palette.privateAccent else palette.secondaryText,
+                            modifier = Modifier.size(17.dp),
                         )
                     }
                 }
 
-                // Center domain / prompt label (Two-Tap: 1st tap expands pill, 2nd tap edits URL)
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -702,18 +813,13 @@ private fun CarouselUrlCapsuleItem(
                         fontFamily = GeistFontFamily,
                         fontWeight = FontWeight.Medium,
                         fontSize = if (collapseProgress > 0.5f) 13.sp else 15.sp,
-                        color = when {
-                            isNewTabPreview -> palette.accent
-                            isHome && !isCollapsed -> palette.secondaryText
-                            else -> palette.primaryText
-                        },
+                        color = if (isHome && !isCollapsed) palette.secondaryText else palette.primaryText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
                     )
                 }
 
-                // Right reload / stop action (hidden when collapsed or on clean Home Screen)
                 if (showAccessories) {
                     Box(
                         modifier = Modifier
@@ -721,24 +827,23 @@ private fun CarouselUrlCapsuleItem(
                             .graphicsLayer { alpha = accessoryAlpha }
                             .clip(CircleShape)
                             .clickable(
-                                enabled = isInteractive && !isHome && !isNewTabPreview,
+                                enabled = isInteractive && !isHome,
                                 onClick = onReloadOrStop,
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (!isHome && !isNewTabPreview) {
+                        if (!isHome) {
                             Icon(
                                 imageVector = if (isLoading) AsmoIcons.Close else AsmoIcons.Reload,
                                 contentDescription = if (isLoading) "Stop loading" else "Reload page",
                                 tint = palette.primaryText,
-                                modifier = Modifier.size(17.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
                 }
             }
 
-            // Subtle integrated bottom loading line inside URL capsule
             if (isLoading && animatedProgress > 0f && !isCollapsed) {
                 Box(
                     modifier = Modifier
@@ -752,7 +857,7 @@ private fun CarouselUrlCapsuleItem(
                             .fillMaxWidth(animatedProgress)
                             .fillMaxHeight()
                             .clip(CircleShape)
-                            .background(if (isPrivateMode) palette.privateAccent else palette.accent),
+                            .background(palette.activeAccent(isPrivateMode)),
                     )
                 }
             }
@@ -767,6 +872,8 @@ private fun ActiveAddressEditBar(
     onCancel: () -> Unit,
 ) {
     val palette = LocalLucentPalette.current
+    val isPrivateMode = LocalLucentPrivateMode.current
+    val activeAccent = palette.activeAccent(isPrivateMode)
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -850,7 +957,7 @@ private fun ActiveAddressEditBar(
                             color = palette.primaryText,
                             fontSize = 15.sp,
                         ),
-                        cursorBrush = SolidColor(palette.accent),
+                        cursorBrush = SolidColor(activeAccent),
                         keyboardOptions = KeyboardOptions(
                             imeAction = ImeAction.Go,
                             keyboardType = KeyboardType.Uri,
@@ -909,7 +1016,7 @@ private fun ActiveAddressEditBar(
                 fontFamily = GeistFontFamily,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 14.sp,
-                color = palette.accent,
+                color = activeAccent,
                 modifier = Modifier.padding(horizontal = 18.dp),
             )
         }

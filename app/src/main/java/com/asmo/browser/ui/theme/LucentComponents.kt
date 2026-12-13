@@ -1,5 +1,6 @@
 package com.asmo.browser.ui.theme
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -20,7 +21,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -35,18 +39,23 @@ object LucentMotion {
     )
 
     fun <T> snappySpring() = spring<T>(
-        dampingRatio = 0.80f,
-        stiffness = 360f,
+        dampingRatio = 0.76f,
+        stiffness = 400f,
     )
 
-    fun <T> pressSpring() = spring<T>(
-        dampingRatio = 0.70f,
-        stiffness = Spring.StiffnessMedium,
+    fun <T> bubblySpring() = spring<T>(
+        dampingRatio = 0.58f,
+        stiffness = 420f,
     )
 
     fun <T> playfulSpring() = spring<T>(
-        dampingRatio = 0.82f,
-        stiffness = 340f,
+        dampingRatio = 0.68f,
+        stiffness = 380f,
+    )
+
+    fun <T> gridReflowSpring() = spring<T>(
+        dampingRatio = 0.78f,
+        stiffness = 460f,
     )
 }
 
@@ -54,27 +63,68 @@ object LucentMotion {
 fun LucentSurface(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(28.dp),
+    cornerRadiusDp: Dp = 28.dp,
+    isCapsule: Boolean = false,
     elevated: Boolean = false,
     fillColorOverride: Color? = null,
     borderColorOverride: Color? = null,
     borderWidth: Dp = 0.75.dp,
     elevation: Dp = 10.dp,
+    blurRadius: Dp = 22.dp,
+    refractionStrengthDp: Dp = 6.dp,
+    scaleMultiplier: Float = 1f,
+    glowIntensity: Float = 0f,
     onClick: (() -> Unit)? = null,
     enabled: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val palette = LocalLucentPalette.current
+    val isPrivateMode = LocalLucentPrivateMode.current
+    val backdropState = LocalLucentBackdropState.current
+
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled && onClick != null) 0.94f else 1f,
-        animationSpec = LucentMotion.pressSpring(),
-        label = "lucentPressScale",
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && enabled && onClick != null) 0.945f else 1f,
+        animationSpec = LucentMotion.bubblySpring(),
+        label = "lucentBubblyPressScale",
     )
 
-    val fillColor = fillColorOverride
-        ?: if (elevated) palette.elevatedFill else palette.surfaceFill
-    val borderColor = borderColorOverride ?: palette.hairlineBorder
+    val combinedGlowTarget = (if (isPressed && enabled && onClick != null) 0.55f else 0f)
+        .coerceAtLeast(glowIntensity.coerceIn(0f, 1f))
+    val animatedGlow by animateFloatAsState(
+        targetValue = combinedGlowTarget,
+        animationSpec = LucentMotion.bubblySpring(),
+        label = "lucentLuminescenceGlow",
+    )
+
+    val targetFill = fillColorOverride ?: palette.surfaceFill(
+        isPrivate = isPrivateMode,
+        elevated = elevated,
+    )
+    val animatedFill by animateColorAsState(
+        targetValue = targetFill,
+        animationSpec = LucentMotion.snappySpring(),
+        label = "lucentSurfaceFill",
+    )
+
+    val targetBorder = borderColorOverride ?: palette.hairlineBorder(isPrivateMode)
+    val animatedBorder by animateColorAsState(
+        targetValue = targetBorder.copy(
+            alpha = (targetBorder.alpha + animatedGlow * 0.24f).coerceIn(0f, 0.65f),
+        ),
+        animationSpec = LucentMotion.snappySpring(),
+        label = "lucentSurfaceBorder",
+    )
+
+    val opticalStyle = remember(blurRadius, cornerRadiusDp, isCapsule, refractionStrengthDp) {
+        LucentOpticalStyle(
+            blurRadius = blurRadius,
+            cornerRadius = cornerRadiusDp,
+            isCapsule = isCapsule,
+            refractionStrengthDp = refractionStrengthDp,
+        )
+    }
 
     val clickableModifier = if (onClick != null) {
         Modifier.clickable(
@@ -88,11 +138,13 @@ fun LucentSurface(
         Modifier
     }
 
+    val finalScale = pressScale * scaleMultiplier
+
     Box(
         modifier = modifier
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                scaleX = finalScale
+                scaleY = finalScale
             }
             .shadow(
                 elevation = elevation,
@@ -101,9 +153,37 @@ fun LucentSurface(
                 spotColor = palette.shadowColor,
             )
             .clip(shape)
-            .background(fillColor, shape)
+            .then(
+                if (backdropState != null) {
+                    Modifier.lucentOpticalBackdrop(
+                        state = backdropState,
+                        style = opticalStyle,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .background(animatedFill, shape)
+            .drawBehind {
+                // Soft interior diffused frost luminance + interactive hold/boundary glow pulse
+                val minDim = size.minDimension.coerceAtLeast(1f)
+                val center = Offset(size.width * 0.5f, size.height * 0.5f)
+                val frostAlpha = palette.innerFrostLuminance.alpha + animatedGlow * palette.activeGlowColor.alpha
+                if (frostAlpha > 0.005f) {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = (frostAlpha * 0.85f).coerceIn(0f, 0.55f)),
+                                Color.White.copy(alpha = (frostAlpha * 0.35f).coerceIn(0f, 0.28f)),
+                            ),
+                            center = center,
+                            radius = size.maxDimension.coerceAtLeast(minDim) * 0.72f,
+                        ),
+                    )
+                }
+            }
             .border(
-                border = BorderStroke(borderWidth, borderColor),
+                border = BorderStroke(borderWidth, animatedBorder),
                 shape = shape,
             )
             .then(clickableModifier),
@@ -119,6 +199,9 @@ fun LucentCapsule(
     fillColorOverride: Color? = null,
     borderColorOverride: Color? = null,
     elevation: Dp = 10.dp,
+    blurRadius: Dp = 22.dp,
+    scaleMultiplier: Float = 1f,
+    glowIntensity: Float = 0f,
     onClick: (() -> Unit)? = null,
     enabled: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
@@ -126,10 +209,14 @@ fun LucentCapsule(
     LucentSurface(
         modifier = modifier,
         shape = CircleShape,
+        isCapsule = true,
         elevated = elevated,
         fillColorOverride = fillColorOverride,
         borderColorOverride = borderColorOverride,
         elevation = elevation,
+        blurRadius = blurRadius,
+        scaleMultiplier = scaleMultiplier,
+        glowIntensity = glowIntensity,
         onClick = onClick,
         enabled = enabled,
         content = content,
@@ -146,15 +233,18 @@ fun LucentCircleButton(
     fillColorOverride: Color? = null,
     borderColorOverride: Color? = null,
     elevation: Dp = 10.dp,
+    glowIntensity: Float = 0f,
     content: @Composable BoxScope.() -> Unit,
 ) {
     LucentSurface(
         modifier = modifier.size(size),
         shape = CircleShape,
+        isCapsule = true,
         elevated = elevated,
         fillColorOverride = fillColorOverride,
         borderColorOverride = borderColorOverride,
         elevation = elevation,
+        glowIntensity = glowIntensity,
         onClick = onClick,
         enabled = enabled,
         content = content,
@@ -171,9 +261,12 @@ fun LucentDialogSurface(
     LucentSurface(
         modifier = modifier,
         shape = RoundedCornerShape(28.dp),
+        cornerRadiusDp = 28.dp,
+        isCapsule = false,
         elevated = true,
         fillColorOverride = fillColorOverride,
         elevation = elevation,
+        blurRadius = 26.dp,
         content = content,
     )
 }
