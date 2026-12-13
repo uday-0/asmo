@@ -9,4 +9,5 @@ data class BrowserState(
     val isLoading: Boolean = false,
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false,
+    val isDesktopMode: Boolean = false,
 )

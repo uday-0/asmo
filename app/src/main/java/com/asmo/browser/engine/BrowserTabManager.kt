@@ -1,0 +1,557 @@
+package com.asmo.browser.engine
+
+import android.content.Context
+import android.graphics.Bitmap
+import com.asmo.browser.config.AppConfig
+import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+class BrowserTabManager(
+    context: Context,
+    private val scope: CoroutineScope,
+) {
+    private class TabSession(
+        val profileId: String?,
+        val isPrivate: Boolean,
+        val controller: BrowserController,
+        var webView: AsmoWebView? = null,
+        var observerJob: Job? = null,
+    )
+
+    private val profileStore = ProfileStore(context)
+    private val sessions = mutableMapOf<String, TabSession>()
+
+    private val _workspaceState = MutableStateFlow(BrowserWorkspaceState())
+    val workspaceState: StateFlow<BrowserWorkspaceState> = _workspaceState.asStateFlow()
+
+    init {
+        val loadedProfiles = profileStore.loadProfiles()
+        val activeProfileId = profileStore.loadActiveProfileId(loadedProfiles)
+        val initialTab = buildTabRecord(
+            id = newTabId(),
+            url = AppConfig.DEFAULT_HOMEPAGE_URL,
+            isPrivate = false,
+        )
+        createSession(
+            tab = initialTab,
+            profileId = activeProfileId,
+            isPrivate = false,
+        )
+        _workspaceState.value = BrowserWorkspaceState(
+            profiles = loadedProfiles,
+            activeProfileId = activeProfileId,
+            isPrivateMode = false,
+            profileTabs = mapOf(activeProfileId to listOf(initialTab)),
+            privateTabs = emptyList(),
+            activeNormalTabIds = mapOf(activeProfileId to initialTab.id),
+            activePrivateTabId = null,
+        )
+    }
+
+    fun getOrCreateWebView(tabId: String, activityContext: Context): AsmoWebView? {
+        val session = sessions[tabId] ?: return null
+        val existing = session.webView
+        if (existing != null) {
+            return existing
+        }
+        val created = AsmoWebView(activityContext)
+        session.webView = created
+        session.controller.attach(created)
+        return created
+    }
+
+    fun getRetainedWebViews(): List<Pair<String, AsmoWebView>> {
+        return sessions.entries.mapNotNull { (id, session) ->
+            session.webView?.let { view -> id to view }
+        }
+    }
+
+    fun activeController(): BrowserController? {
+        val activeId = _workspaceState.value.activeTabId ?: return null
+        return sessions[activeId]?.controller
+    }
+
+    fun loadInput(input: String) {
+        val controller = activeController()
+        if (controller != null) {
+            controller.loadInput(input)
+            return
+        }
+        val resolved = UrlResolver.resolve(input) ?: return
+        createTab(initialUrl = resolved, isPrivate = _workspaceState.value.isPrivateMode, switchToNew = true)
+    }
+
+    fun goBack(): Boolean = activeController()?.goBack() ?: false
+
+    fun goForward() {
+        activeController()?.goForward()
+    }
+
+    fun reloadOrStop() {
+        val controller = activeController() ?: return
+        if (controller.state.value.isLoading) {
+            controller.stopLoading()
+        } else {
+            controller.reload()
+        }
+    }
+
+    fun toggleDesktopMode() {
+        val controller = activeController() ?: return
+        controller.setDesktopMode(!controller.state.value.isDesktopMode)
+    }
+
+    fun captureActiveTabPreview(onComplete: (() -> Unit)? = null) {
+        val activeId = _workspaceState.value.activeTabId
+        if (activeId == null) {
+            onComplete?.invoke()
+            return
+        }
+        val controller = sessions[activeId]?.controller
+        if (controller == null) {
+            onComplete?.invoke()
+            return
+        }
+        controller.capturePreview { bitmap ->
+            if (bitmap != null) {
+                updateTabPreview(activeId, bitmap)
+            }
+            onComplete?.invoke()
+        }
+    }
+
+    fun switchTab(tabId: String) {
+        val current = _workspaceState.value
+        if (current.activeTabId == tabId) return
+
+        val isPrivateTarget = current.privateTabs.any { it.id == tabId }
+        val targetProfileId = if (isPrivateTarget) {
+            current.activeProfileId
+        } else {
+            current.profileTabs.entries.firstOrNull { (_, tabs) -> tabs.any { it.id == tabId } }?.key
+                ?: current.activeProfileId
+        }
+
+        captureActiveTabPreview()
+
+        _workspaceState.update { state ->
+            if (isPrivateTarget) {
+                state.copy(
+                    isPrivateMode = true,
+                    activePrivateTabId = tabId,
+                )
+            } else {
+                state.copy(
+                    isPrivateMode = false,
+                    activeProfileId = targetProfileId,
+                    activeNormalTabIds = state.activeNormalTabIds + (targetProfileId to tabId),
+                )
+            }
+        }
+    }
+
+    fun switchAdjacentTab(delta: Int): Boolean {
+        val state = _workspaceState.value
+        val tabs = state.currentSpaceTabs
+        if (tabs.isEmpty()) return false
+        val currentIndex = state.activeTabIndex.coerceAtLeast(0)
+        val targetIndex = currentIndex + delta
+
+        if (targetIndex in tabs.indices) {
+            switchTab(tabs[targetIndex].id)
+            return true
+        }
+        if (delta > 0 && currentIndex == tabs.lastIndex) {
+            createTab(
+                initialUrl = AppConfig.DEFAULT_HOMEPAGE_URL,
+                isPrivate = state.isPrivateMode,
+                switchToNew = true,
+            )
+            return true
+        }
+        return false
+    }
+
+    fun createTab(
+        initialUrl: String = AppConfig.DEFAULT_HOMEPAGE_URL,
+        isPrivate: Boolean = _workspaceState.value.isPrivateMode,
+        switchToNew: Boolean = true,
+    ): String {
+        if (switchToNew) {
+            captureActiveTabPreview()
+        }
+
+        val currentProfileId = _workspaceState.value.activeProfileId
+        val newTab = buildTabRecord(
+            id = newTabId(),
+            url = initialUrl,
+            isPrivate = isPrivate,
+        )
+        createSession(
+            tab = newTab,
+            profileId = if (isPrivate) null else currentProfileId,
+            isPrivate = isPrivate,
+        )
+
+        _workspaceState.update { state ->
+            if (isPrivate) {
+                state.copy(
+                    isPrivateMode = if (switchToNew) true else state.isPrivateMode,
+                    privateTabs = state.privateTabs + newTab,
+                    activePrivateTabId = if (switchToNew || state.activePrivateTabId == null) {
+                        newTab.id
+                    } else {
+                        state.activePrivateTabId
+                    },
+                )
+            } else {
+                val existing = state.profileTabs[currentProfileId].orEmpty()
+                state.copy(
+                    isPrivateMode = if (switchToNew) false else state.isPrivateMode,
+                    profileTabs = state.profileTabs + (currentProfileId to (existing + newTab)),
+                    activeNormalTabIds = if (switchToNew || state.activeNormalTabIds[currentProfileId] == null) {
+                        state.activeNormalTabIds + (currentProfileId to newTab.id)
+                    } else {
+                        state.activeNormalTabIds
+                    },
+                )
+            }
+        }
+        return newTab.id
+    }
+
+    fun closeTab(tabId: String) {
+        val state = _workspaceState.value
+        val isPrivateTab = state.privateTabs.any { it.id == tabId }
+        val ownerProfileId = if (isPrivateTab) {
+            null
+        } else {
+            state.profileTabs.entries.firstOrNull { (_, list) -> list.any { it.id == tabId } }?.key
+        }
+
+        destroySession(tabId)
+
+        if (isPrivateTab) {
+            _workspaceState.update { current ->
+                val idx = current.privateTabs.indexOfFirst { it.id == tabId }
+                val remaining = current.privateTabs.filterNot { it.id == tabId }
+                val nextActive = when {
+                    remaining.isEmpty() -> null
+                    current.activePrivateTabId == tabId ->
+                        remaining[idx.coerceAtMost(remaining.lastIndex)].id
+                    else -> current.activePrivateTabId
+                }
+                current.copy(
+                    privateTabs = remaining,
+                    activePrivateTabId = nextActive,
+                )
+            }
+            return
+        }
+
+        val profileId = ownerProfileId ?: return
+        val existingList = state.profileTabs[profileId].orEmpty()
+        val closedIdx = existingList.indexOfFirst { it.id == tabId }
+        val remaining = existingList.filterNot { it.id == tabId }
+
+        if (remaining.isEmpty()) {
+            val replacement = buildTabRecord(
+                id = newTabId(),
+                url = AppConfig.DEFAULT_HOMEPAGE_URL,
+                isPrivate = false,
+            )
+            createSession(tab = replacement, profileId = profileId, isPrivate = false)
+            _workspaceState.update { current ->
+                current.copy(
+                    profileTabs = current.profileTabs + (profileId to listOf(replacement)),
+                    activeNormalTabIds = current.activeNormalTabIds + (profileId to replacement.id),
+                )
+            }
+        } else {
+            _workspaceState.update { current ->
+                val nextActive = if (current.activeNormalTabIds[profileId] == tabId) {
+                    remaining[closedIdx.coerceAtMost(remaining.lastIndex)].id
+                } else {
+                    current.activeNormalTabIds[profileId] ?: remaining.first().id
+                }
+                current.copy(
+                    profileTabs = current.profileTabs + (profileId to remaining),
+                    activeNormalTabIds = current.activeNormalTabIds + (profileId to nextActive),
+                )
+            }
+        }
+    }
+
+    fun closeAllTabsInCurrentSpace() {
+        val state = _workspaceState.value
+        if (state.isPrivateMode) {
+            state.privateTabs.forEach { destroySession(it.id) }
+            _workspaceState.update { current ->
+                current.copy(
+                    privateTabs = emptyList(),
+                    activePrivateTabId = null,
+                )
+            }
+        } else {
+            val profileId = state.activeProfileId
+            state.profileTabs[profileId].orEmpty().forEach { destroySession(it.id) }
+            val replacement = buildTabRecord(
+                id = newTabId(),
+                url = AppConfig.DEFAULT_HOMEPAGE_URL,
+                isPrivate = false,
+            )
+            createSession(tab = replacement, profileId = profileId, isPrivate = false)
+            _workspaceState.update { current ->
+                current.copy(
+                    profileTabs = current.profileTabs + (profileId to listOf(replacement)),
+                    activeNormalTabIds = current.activeNormalTabIds + (profileId to replacement.id),
+                )
+            }
+        }
+    }
+
+    fun setPrivateMode(enabled: Boolean) {
+        if (_workspaceState.value.isPrivateMode == enabled) return
+        captureActiveTabPreview()
+        _workspaceState.update { current ->
+            if (!enabled) {
+                val profileId = current.activeProfileId
+                val existing = current.profileTabs[profileId].orEmpty()
+                if (existing.isEmpty()) {
+                    val fresh = buildTabRecord(
+                        id = newTabId(),
+                        url = AppConfig.DEFAULT_HOMEPAGE_URL,
+                        isPrivate = false,
+                    )
+                    createSession(tab = fresh, profileId = profileId, isPrivate = false)
+                    current.copy(
+                        isPrivateMode = false,
+                        profileTabs = current.profileTabs + (profileId to listOf(fresh)),
+                        activeNormalTabIds = current.activeNormalTabIds + (profileId to fresh.id),
+                    )
+                } else {
+                    current.copy(isPrivateMode = false)
+                }
+            } else {
+                current.copy(isPrivateMode = true)
+            }
+        }
+    }
+
+    fun ensureTabBeforeLeavingOverview() {
+        val state = _workspaceState.value
+        if (state.isPrivateMode && state.privateTabs.isEmpty()) {
+            _workspaceState.update { it.copy(isPrivateMode = false) }
+        }
+    }
+
+    fun selectProfile(profileId: String) {
+        val current = _workspaceState.value
+        if (current.profiles.none { it.id == profileId }) return
+
+        captureActiveTabPreview()
+        profileStore.saveActiveProfileId(profileId)
+
+        val existingTabs = current.profileTabs[profileId].orEmpty()
+        if (existingTabs.isEmpty()) {
+            val fresh = buildTabRecord(
+                id = newTabId(),
+                url = AppConfig.DEFAULT_HOMEPAGE_URL,
+                isPrivate = false,
+            )
+            createSession(tab = fresh, profileId = profileId, isPrivate = false)
+            _workspaceState.update { state ->
+                state.copy(
+                    activeProfileId = profileId,
+                    isPrivateMode = false,
+                    profileTabs = state.profileTabs + (profileId to listOf(fresh)),
+                    activeNormalTabIds = state.activeNormalTabIds + (profileId to fresh.id),
+                )
+            }
+        } else {
+            _workspaceState.update { state ->
+                state.copy(
+                    activeProfileId = profileId,
+                    isPrivateMode = false,
+                    activeNormalTabIds = state.activeNormalTabIds + (
+                        profileId to (state.activeNormalTabIds[profileId] ?: existingTabs.first().id)
+                    ),
+                )
+            }
+        }
+    }
+
+    fun createProfile(
+        name: String,
+        iconKey: ProfileIconKey,
+        accentTint: Long,
+    ): Boolean {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return false
+
+        val newProfile = BrowserProfile(
+            id = "profile_${UUID.randomUUID().toString().take(8)}",
+            name = cleanName,
+            iconKey = iconKey,
+            accentTint = accentTint,
+            isDefault = false,
+        )
+        val updatedProfiles = _workspaceState.value.profiles + newProfile
+        profileStore.saveProfiles(updatedProfiles)
+        profileStore.saveActiveProfileId(newProfile.id)
+
+        val initialTab = buildTabRecord(
+            id = newTabId(),
+            url = AppConfig.DEFAULT_HOMEPAGE_URL,
+            isPrivate = false,
+        )
+        createSession(tab = initialTab, profileId = newProfile.id, isPrivate = false)
+
+        _workspaceState.update { state ->
+            state.copy(
+                profiles = updatedProfiles,
+                activeProfileId = newProfile.id,
+                isPrivateMode = false,
+                profileTabs = state.profileTabs + (newProfile.id to listOf(initialTab)),
+                activeNormalTabIds = state.activeNormalTabIds + (newProfile.id to initialTab.id),
+            )
+        }
+        return true
+    }
+
+    fun deleteProfile(profileId: String) {
+        if (profileId == BrowserProfile.DEFAULT_PROFILE_ID) return
+        val current = _workspaceState.value
+        val target = current.profiles.firstOrNull { it.id == profileId } ?: return
+        if (target.isDefault) return
+
+        current.profileTabs[profileId].orEmpty().forEach { destroySession(it.id) }
+
+        val updatedProfiles = current.profiles.filterNot { it.id == profileId }
+        profileStore.saveProfiles(updatedProfiles)
+
+        val nextActiveProfileId = if (current.activeProfileId == profileId) {
+            BrowserProfile.DEFAULT_PROFILE_ID
+        } else {
+            current.activeProfileId
+        }
+        profileStore.saveActiveProfileId(nextActiveProfileId)
+
+        _workspaceState.update { state ->
+            state.copy(
+                profiles = updatedProfiles,
+                activeProfileId = nextActiveProfileId,
+                profileTabs = state.profileTabs - profileId,
+                activeNormalTabIds = state.activeNormalTabIds - profileId,
+            )
+        }
+        if (nextActiveProfileId == BrowserProfile.DEFAULT_PROFILE_ID &&
+            _workspaceState.value.profileTabs[nextActiveProfileId].isNullOrEmpty()
+        ) {
+            selectProfile(BrowserProfile.DEFAULT_PROFILE_ID)
+        }
+    }
+
+    fun destroyAll() {
+        sessions.keys.toList().forEach { destroySession(it) }
+    }
+
+    private fun createSession(
+        tab: BrowserTab,
+        profileId: String?,
+        isPrivate: Boolean,
+    ) {
+        val controller = BrowserController(initialUrl = tab.url)
+        val job = scope.launch {
+            controller.state.collect { browserState ->
+                updateTabFromController(tab.id, browserState)
+            }
+        }
+        sessions[tab.id] = TabSession(
+            profileId = profileId,
+            isPrivate = isPrivate,
+            controller = controller,
+            observerJob = job,
+        )
+    }
+
+    private fun destroySession(tabId: String) {
+        val session = sessions.remove(tabId) ?: return
+        session.observerJob?.cancel()
+        session.controller.destroy()
+        session.webView = null
+    }
+
+    private fun updateTabFromController(tabId: String, browserState: BrowserState) {
+        val domain = UrlResolver.extractDisplayDomain(browserState.currentUrl)
+        val displayTitle = browserState.title.takeIf { it.isNotBlank() } ?: domain
+        val progressFraction = (browserState.progress / 100f).coerceIn(0f, 1f)
+
+        mutateTab(tabId) { tab ->
+            tab.copy(
+                title = displayTitle,
+                url = browserState.currentUrl,
+                displayDomain = domain,
+                loadingProgress = progressFraction,
+                isLoading = browserState.isLoading,
+                canGoBack = browserState.canGoBack,
+                canGoForward = browserState.canGoForward,
+                isDesktopMode = browserState.isDesktopMode,
+            )
+        }
+    }
+
+    private fun updateTabPreview(tabId: String, bitmap: Bitmap) {
+        mutateTab(tabId) { tab -> tab.copy(previewBitmap = bitmap) }
+    }
+
+    private inline fun mutateTab(tabId: String, crossinline transform: (BrowserTab) -> BrowserTab) {
+        _workspaceState.update { state ->
+            val privateIdx = state.privateTabs.indexOfFirst { it.id == tabId }
+            if (privateIdx >= 0) {
+                val updated = state.privateTabs.toMutableList()
+                updated[privateIdx] = transform(updated[privateIdx])
+                return@update state.copy(privateTabs = updated)
+            }
+
+            var updatedProfileTabs: Map<String, List<BrowserTab>>? = null
+            for ((profileId, list) in state.profileTabs) {
+                val idx = list.indexOfFirst { it.id == tabId }
+                if (idx >= 0) {
+                    val mutable = list.toMutableList()
+                    mutable[idx] = transform(mutable[idx])
+                    updatedProfileTabs = state.profileTabs + (profileId to mutable)
+                    break
+                }
+            }
+            if (updatedProfileTabs != null) {
+                state.copy(profileTabs = updatedProfileTabs)
+            } else {
+                state
+            }
+        }
+    }
+
+    private fun buildTabRecord(
+        id: String,
+        url: String,
+        isPrivate: Boolean,
+    ): BrowserTab {
+        val domain = UrlResolver.extractDisplayDomain(url)
+        return BrowserTab(
+            id = id,
+            title = domain,
+            url = url,
+            displayDomain = domain,
+            isPrivate = isPrivate,
+        )
+    }
+
+    private fun newTabId(): String = UUID.randomUUID().toString()
+}

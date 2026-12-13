@@ -1,6 +1,14 @@
 package com.asmo.browser.engine
 
+import android.graphics.Bitmap
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
+import android.view.SurfaceView
+import android.view.ViewGroup
 import com.asmo.browser.config.AppConfig
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -9,14 +17,20 @@ import org.wpewebkit.wpeview.WPEChromeClient
 import org.wpewebkit.wpeview.WPEView
 import org.wpewebkit.wpeview.WPEViewClient
 
-class BrowserController {
-    private val _state = MutableStateFlow(BrowserState())
+class BrowserController(
+    initialUrl: String = AppConfig.DEFAULT_HOMEPAGE_URL,
+) {
+    private val _state = MutableStateFlow(BrowserState(currentUrl = initialUrl))
     val state: StateFlow<BrowserState> = _state.asStateFlow()
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var wpeView: WPEView? = null
     private var hasLoadedInitialPage = false
     // WKWebView initializes canGoBack/canGoForward to true until onTitleChanged fires.
     private var hasEngineNavigationState = false
+
+    val attachedView: WPEView?
+        get() = wpeView
 
     fun attach(view: WPEView) {
         if (wpeView === view) return
@@ -25,6 +39,7 @@ class BrowserController {
         hasEngineNavigationState = false
         // Allow YouTube mobile SPA playback initiated asynchronously after tapping a video card.
         view.settings.mediaPlaybackRequiresUserGesture = false
+        applyDesktopUserAgent(view, _state.value.isDesktopMode)
 
         view.setWPEViewClient(
             object : WPEViewClient() {
@@ -84,13 +99,11 @@ class BrowserController {
             },
         )
 
+        val urlToLoad = _state.value.currentUrl.ifBlank { AppConfig.DEFAULT_HOMEPAGE_URL }
         if (!hasLoadedInitialPage) {
             hasLoadedInitialPage = true
-            view.loadUrl(AppConfig.DEFAULT_HOMEPAGE_URL)
-        } else {
-            val urlToRestore = _state.value.currentUrl.ifBlank { AppConfig.DEFAULT_HOMEPAGE_URL }
-            view.loadUrl(urlToRestore)
         }
+        view.loadUrl(urlToLoad)
     }
 
     fun detach(view: WPEView) {
@@ -106,9 +119,8 @@ class BrowserController {
     }
 
     fun loadUrl(url: String) {
-        val view = wpeView ?: return
         _state.update { it.copy(currentUrl = url, isLoading = true, progress = 0) }
-        view.loadUrl(url)
+        wpeView?.loadUrl(url)
     }
 
     fun goBack(): Boolean {
@@ -131,9 +143,87 @@ class BrowserController {
         wpeView?.reload()
     }
 
+    fun stopLoading() {
+        wpeView?.stopLoading()
+        _state.update { it.copy(isLoading = false) }
+    }
+
+    fun setDesktopMode(enabled: Boolean) {
+        if (_state.value.isDesktopMode == enabled) return
+        _state.update { it.copy(isDesktopMode = enabled) }
+        val view = wpeView ?: return
+        applyDesktopUserAgent(view, enabled)
+        view.reload()
+    }
+
+    fun capturePreview(maxWidthPx: Int = 360, onCaptured: (Bitmap?) -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            onCaptured(null)
+            return
+        }
+        val view = wpeView ?: run {
+            onCaptured(null)
+            return
+        }
+        val surfaceView = findSurfaceView(view) ?: run {
+            onCaptured(null)
+            return
+        }
+        val surface = surfaceView.holder?.surface
+        if (surface == null || !surface.isValid || surfaceView.width <= 0 || surfaceView.height <= 0) {
+            onCaptured(null)
+            return
+        }
+
+        val targetWidth = surfaceView.width.coerceAtMost(maxWidthPx).coerceAtLeast(1)
+        val scale = targetWidth.toFloat() / surfaceView.width.toFloat()
+        val targetHeight = (surfaceView.height * scale).roundToInt().coerceAtLeast(1)
+        val bitmap = try {
+            Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+        } catch (_: Throwable) {
+            onCaptured(null)
+            return
+        }
+
+        try {
+            PixelCopy.request(
+                surfaceView,
+                bitmap,
+                { copyResult ->
+                    if (copyResult == PixelCopy.SUCCESS) {
+                        onCaptured(bitmap)
+                    } else {
+                        bitmap.recycle()
+                        onCaptured(null)
+                    }
+                },
+                mainHandler,
+            )
+        } catch (_: Throwable) {
+            bitmap.recycle()
+            onCaptured(null)
+        }
+    }
+
     fun destroy() {
         wpeView?.destroy()
         wpeView = null
+    }
+
+    private fun applyDesktopUserAgent(view: WPEView, desktop: Boolean) {
+        view.settings.setUserAgentString(if (desktop) AppConfig.DESKTOP_USER_AGENT else null)
+    }
+
+    private fun findSurfaceView(group: ViewGroup): SurfaceView? {
+        for (i in 0 until group.childCount) {
+            val child = group.getChildAt(i)
+            if (child is SurfaceView) return child
+            if (child is ViewGroup) {
+                val nested = findSurfaceView(child)
+                if (nested != null) return nested
+            }
+        }
+        return null
     }
 
     private fun resolveActiveUrl(view: WPEView, fallbackUrl: String?): String? {

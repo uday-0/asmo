@@ -1,5 +1,6 @@
 package com.asmo.browser
 
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -10,6 +11,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.asmo.browser.ui.BrowserScreen
+import com.asmo.browser.ui.theme.AsmoTheme
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
@@ -19,7 +21,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         setContent {
-            val browserState by viewModel.browserController.state.collectAsState()
+            val workspaceState by viewModel.tabManager.workspaceState.collectAsState()
             val updateState by viewModel.appUpdater.uiState.collectAsState()
 
             LaunchedEffect(viewModel.appUpdater) {
@@ -28,24 +30,51 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            BrowserScreen(
-                browserState = browserState,
-                updateState = updateState,
-                onAttachWpeView = viewModel.browserController::attach,
-                onReleaseWpeView = viewModel.browserController::detach,
-                onBack = { viewModel.browserController.goBack() },
-                onForward = viewModel.browserController::goForward,
-                onReload = viewModel.browserController::reload,
-                onSubmitAddress = viewModel.browserController::loadInput,
-                onCheckUpdate = viewModel.appUpdater::forceCheck,
-                onConfirmUpdate = viewModel.appUpdater::confirmUpdate,
-                onDismissUpdate = viewModel.appUpdater::dismissDialog,
-            )
+            AsmoTheme {
+                BrowserScreen(
+                    workspaceState = workspaceState,
+                    updateState = updateState,
+                    getOrCreateWebView = viewModel.tabManager::getOrCreateWebView,
+                    getRetainedWebViews = viewModel.tabManager::getRetainedWebViews,
+                    onCapturePreview = { viewModel.tabManager.captureActiveTabPreview() },
+                    onBack = viewModel.tabManager::goBack,
+                    onForward = viewModel.tabManager::goForward,
+                    onReloadOrStop = viewModel.tabManager::reloadOrStop,
+                    onSubmitAddress = viewModel.tabManager::loadInput,
+                    onSelectTab = viewModel.tabManager::switchTab,
+                    onCloseTab = viewModel.tabManager::closeTab,
+                    onCloseAllTabs = viewModel.tabManager::closeAllTabsInCurrentSpace,
+                    onCreateNewTab = { viewModel.tabManager.createTab() },
+                    onSwitchAdjacentTab = viewModel.tabManager::switchAdjacentTab,
+                    onSetPrivateMode = viewModel.tabManager::setPrivateMode,
+                    onLeaveOverview = viewModel.tabManager::ensureTabBeforeLeavingOverview,
+                    onToggleDesktopMode = viewModel.tabManager::toggleDesktopMode,
+                    onSharePage = ::sharePage,
+                    onSelectProfile = viewModel.tabManager::selectProfile,
+                    onCreateProfile = viewModel.tabManager::createProfile,
+                    onDeleteProfile = viewModel.tabManager::deleteProfile,
+                    onCheckUpdate = viewModel.appUpdater::forceCheck,
+                    onConfirmUpdate = viewModel.appUpdater::confirmUpdate,
+                    onDismissUpdate = viewModel.appUpdater::dismissDialog,
+                )
+            }
         }
     }
 
     override fun onResume() {
         super.onResume()
         viewModel.appUpdater.onAppResumed()
+    }
+
+    private fun sharePage(url: String, title: String) {
+        if (url.isBlank()) return
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, url)
+            if (title.isNotBlank()) {
+                putExtra(Intent.EXTRA_SUBJECT, title)
+            }
+        }
+        startActivity(Intent.createChooser(sendIntent, "Share Page"))
     }
 }

@@ -1,0 +1,65 @@
+package com.asmo.browser.engine
+
+import android.graphics.Bitmap
+import com.asmo.browser.config.AppConfig
+
+data class BrowserTab(
+    val id: String,
+    val title: String,
+    val url: String = AppConfig.DEFAULT_HOMEPAGE_URL,
+    val displayDomain: String = UrlResolver.extractDisplayDomain(url),
+    val loadingProgress: Float = 0f,
+    val isLoading: Boolean = false,
+    val canGoBack: Boolean = false,
+    val canGoForward: Boolean = false,
+    val isDesktopMode: Boolean = false,
+    val previewBitmap: Bitmap? = null,
+    val isPrivate: Boolean = false,
+)
+
+data class BrowserWorkspaceState(
+    val profiles: List<BrowserProfile> = listOf(BrowserProfile.DEFAULT_PROFILE),
+    val activeProfileId: String = BrowserProfile.DEFAULT_PROFILE_ID,
+    val isPrivateMode: Boolean = false,
+    val profileTabs: Map<String, List<BrowserTab>> = emptyMap(),
+    val privateTabs: List<BrowserTab> = emptyList(),
+    val activeNormalTabIds: Map<String, String> = emptyMap(),
+    val activePrivateTabId: String? = null,
+) {
+    val activeProfile: BrowserProfile
+        get() = profiles.firstOrNull { it.id == activeProfileId }
+            ?: profiles.firstOrNull()
+            ?: BrowserProfile.DEFAULT_PROFILE
+
+    val currentSpaceTabs: List<BrowserTab>
+        get() = if (isPrivateMode) {
+            privateTabs
+        } else {
+            profileTabs[activeProfileId].orEmpty()
+        }
+
+    val activeTabId: String?
+        get() = if (isPrivateMode) {
+            activePrivateTabId ?: privateTabs.firstOrNull()?.id
+        } else {
+            activeNormalTabIds[activeProfileId] ?: profileTabs[activeProfileId]?.firstOrNull()?.id
+        }
+
+    val activeTab: BrowserTab?
+        get() {
+            val targetId = activeTabId ?: return null
+            return currentSpaceTabs.firstOrNull { it.id == targetId }
+        }
+
+    val activeTabIndex: Int
+        get() {
+            val targetId = activeTabId ?: return -1
+            return currentSpaceTabs.indexOfFirst { it.id == targetId }
+        }
+
+    val activeProfileTabCount: Int
+        get() = profileTabs[activeProfileId].orEmpty().size
+
+    val privateTabCount: Int
+        get() = privateTabs.size
+}

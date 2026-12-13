@@ -3,11 +3,14 @@ package com.asmo.browser
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.asmo.browser.engine.BrowserController
+import com.asmo.browser.engine.BrowserTabManager
 import com.asmo.browser.updater.AppUpdater
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
-    val browserController = BrowserController()
+    val tabManager = BrowserTabManager(
+        context = application,
+        scope = viewModelScope,
+    )
     val appUpdater = AppUpdater(
         context = application,
         scope = viewModelScope,
@@ -18,7 +21,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
-        browserController.destroy()
+        tabManager.destroyAll()
         super.onCleared()
     }
 }

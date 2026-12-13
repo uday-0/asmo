@@ -35,4 +35,13 @@ class UrlResolverTest {
             UrlResolver.resolve("site:github.com"),
         )
     }
+
+    @Test
+    fun `extracts clean display domain without www prefix`() {
+        assertEquals("google.com", UrlResolver.extractDisplayDomain("https://www.google.com/search?q=test"))
+        assertEquals("github.com", UrlResolver.extractDisplayDomain("https://github.com/uday-0/asmo"))
+        assertEquals("m.youtube.com", UrlResolver.extractDisplayDomain("https://m.youtube.com/watch?v=123"))
+        assertEquals("New Tab", UrlResolver.extractDisplayDomain(""))
+        assertEquals("New Tab", UrlResolver.extractDisplayDomain("about:blank"))
+    }
 }

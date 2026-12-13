@@ -1,6 +1,7 @@
 package com.asmo.browser.engine
 
 import com.asmo.browser.config.AppConfig
+import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
@@ -31,6 +32,25 @@ object UrlResolver {
 
         val encoded = URLEncoder.encode(trimmed, StandardCharsets.UTF_8.name())
         return "${AppConfig.SEARCH_URL_PREFIX}$encoded"
+    }
+
+    fun extractDisplayDomain(url: String): String {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty() || trimmed.equals("about:blank", ignoreCase = true)) {
+            return "New Tab"
+        }
+        val host = runCatching { URI(trimmed).host }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+        if (host != null) {
+            return host.removePrefix("www.").removePrefix("WWW.")
+        }
+        return trimmed
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .substringBefore('/')
+            .substringBefore('?')
+            .removePrefix("www.")
+            .ifBlank { "New Tab" }
     }
 
     private fun looksLikeHost(input: String): Boolean {
