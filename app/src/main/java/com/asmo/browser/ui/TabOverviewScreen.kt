@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -41,7 +42,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -72,11 +73,14 @@ import com.asmo.browser.engine.BrowserProfile
 import com.asmo.browser.engine.BrowserTab
 import com.asmo.browser.engine.BrowserWorkspaceState
 import com.asmo.browser.ui.components.AsmoIcons
-import com.asmo.browser.ui.theme.GlassCapsule
-import com.asmo.browser.ui.theme.GlassCircleButton
-import com.asmo.browser.ui.theme.GlassMotion
-import com.asmo.browser.ui.theme.LiquidGlassSurface
-import com.asmo.browser.ui.theme.LocalAsmoGlassPalette
+import com.asmo.browser.ui.components.GeometricProfileIcon
+import com.asmo.browser.ui.components.MenuRowItem
+import com.asmo.browser.ui.theme.GeistFontFamily
+import com.asmo.browser.ui.theme.LocalLucentPalette
+import com.asmo.browser.ui.theme.LucentCapsule
+import com.asmo.browser.ui.theme.LucentCircleButton
+import com.asmo.browser.ui.theme.LucentDialogSurface
+import com.asmo.browser.ui.theme.LucentMotion
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -95,7 +99,7 @@ fun TabOverviewScreen(
     onCheckUpdates: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val palette = LocalAsmoGlassPalette.current
+    val palette = LocalLucentPalette.current
     var searchQuery by remember { mutableStateOf("") }
     var showHeaderMenu by remember { mutableStateOf(false) }
 
@@ -123,15 +127,7 @@ fun TabOverviewScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(palette.overviewBackdropBrush())
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        ambientTint.copy(alpha = if (palette.isDark) 0.18f else 0.12f),
-                        Color.Transparent,
-                    ),
-                ),
-            ),
+            .background(palette.overviewBackdropBrush()),
     ) {
         Column(
             modifier = Modifier
@@ -139,16 +135,16 @@ fun TabOverviewScreen(
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp),
         ) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // Top Header Row: (•••)   [Icon Profile ⌄]   (balanced spacer)
+            // Top Header Row: (•••)   [Geometric Icon Profile ⌄]
             Box(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Box(modifier = Modifier.align(Alignment.CenterStart)) {
-                    GlassCircleButton(
+                    LucentCircleButton(
                         onClick = { showHeaderMenu = true },
-                        size = 42.dp,
+                        size = 44.dp,
                     ) {
                         Icon(
                             imageVector = AsmoIcons.MoreHoriz,
@@ -161,85 +157,58 @@ fun TabOverviewScreen(
                     DropdownMenu(
                         expanded = showHeaderMenu,
                         onDismissRequest = { showHeaderMenu = false },
-                        containerColor = palette.glassElevatedFill,
+                        containerColor = Color.Transparent,
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp,
                     ) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "Manage Profiles",
-                                    color = palette.primaryText,
+                        LucentDialogSurface(
+                            modifier = Modifier.widthIn(min = 216.dp),
+                            elevation = 16.dp,
+                        ) {
+                            Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                                MenuRowItem(
+                                    icon = AsmoIcons.ProfilesGrid,
+                                    label = "Manage Profiles",
+                                    onClick = {
+                                        showHeaderMenu = false
+                                        onOpenManageProfiles()
+                                    },
                                 )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = AsmoIcons.Person,
-                                    contentDescription = null,
-                                    tint = palette.primaryText,
-                                    modifier = Modifier.size(18.dp),
+                                MenuRowItem(
+                                    icon = AsmoIcons.Update,
+                                    label = "Check for Updates",
+                                    onClick = {
+                                        showHeaderMenu = false
+                                        onCheckUpdates()
+                                    },
                                 )
-                            },
-                            onClick = {
-                                showHeaderMenu = false
-                                onOpenManageProfiles()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "Check for Updates",
-                                    color = palette.primaryText,
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp)
+                                        .height(0.75.dp)
+                                        .background(palette.hairlineDivider),
                                 )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = AsmoIcons.Update,
-                                    contentDescription = null,
-                                    tint = palette.primaryText,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            },
-                            onClick = {
-                                showHeaderMenu = false
-                                onCheckUpdates()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = if (workspaceState.isPrivateMode) {
+                                MenuRowItem(
+                                    icon = AsmoIcons.Trash,
+                                    label = if (workspaceState.isPrivateMode) {
                                         "Close All Private Tabs"
                                     } else {
                                         "Close All Tabs"
                                     },
-                                    color = if (allSpaceTabs.isNotEmpty()) {
-                                        palette.destructiveRed
-                                    } else {
-                                        palette.secondaryText
+                                    tint = palette.destructiveRed,
+                                    enabled = allSpaceTabs.isNotEmpty(),
+                                    onClick = {
+                                        showHeaderMenu = false
+                                        onCloseAllTabs()
                                     },
                                 )
-                            },
-                            enabled = allSpaceTabs.isNotEmpty(),
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = AsmoIcons.Trash,
-                                    contentDescription = null,
-                                    tint = if (allSpaceTabs.isNotEmpty()) {
-                                        palette.destructiveRed
-                                    } else {
-                                        palette.secondaryText
-                                    },
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            },
-                            onClick = {
-                                showHeaderMenu = false
-                                onCloseAllTabs()
-                            },
-                        )
+                            }
+                        }
                     }
                 }
 
-                // Centered Profile Selector Pill
+                // Centered Geometric Profile Selector Pill
                 ProfileSelectorPill(
                     profile = activeProfile,
                     expanded = isProfileSwitcherOpen,
@@ -250,7 +219,7 @@ fun TabOverviewScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Search Tabs Bar
+            // Full-width Search Tabs Stadium Pill
             SearchTabsPill(
                 query = searchQuery,
                 onQueryChange = { searchQuery = it },
@@ -259,7 +228,7 @@ fun TabOverviewScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // 2-Column Tab Card Grid
+            // 2-Column Tab Grid
             AnimatedContent(
                 targetState = Triple(
                     workspaceState.isPrivateMode,
@@ -267,10 +236,10 @@ fun TabOverviewScreen(
                     filteredTabs.isEmpty(),
                 ),
                 transitionSpec = {
-                    fadeIn(GlassMotion.snappySpring()) togetherWith fadeOut(GlassMotion.snappySpring())
+                    fadeIn(LucentMotion.snappySpring()) togetherWith fadeOut(LucentMotion.snappySpring())
                 },
                 modifier = Modifier.weight(1f),
-                label = "overviewSpaceContent",
+                label = "lucentOverviewContent",
             ) { (isPrivate, _, isEmpty) ->
                 if (isEmpty) {
                     OverviewEmptyState(
@@ -284,7 +253,7 @@ fun TabOverviewScreen(
                         columns = GridCells.Fixed(2),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalArrangement = Arrangement.spacedBy(18.dp),
-                        contentPadding = PaddingValues(top = 4.dp, bottom = 112.dp),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 116.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         items(
@@ -299,9 +268,9 @@ fun TabOverviewScreen(
                                 onSelect = { onSelectTab(tab.id) },
                                 onClose = { onCloseTab(tab.id) },
                                 modifier = Modifier.animateItem(
-                                    fadeInSpec = GlassMotion.snappySpring(),
-                                    placementSpec = GlassMotion.snappySpring(),
-                                    fadeOutSpec = GlassMotion.snappySpring(),
+                                    fadeInSpec = LucentMotion.snappySpring(),
+                                    placementSpec = LucentMotion.snappySpring(),
+                                    fadeOutSpec = LucentMotion.snappySpring(),
                                 ),
                             )
                         }
@@ -310,7 +279,7 @@ fun TabOverviewScreen(
             }
         }
 
-        // Bottom Floating Glass Dock
+        // Symmetrical Bottom Dock
         OverviewBottomDock(
             isPrivateMode = workspaceState.isPrivateMode,
             normalTabCount = workspaceState.activeProfileTabCount,
@@ -329,18 +298,18 @@ private fun ProfileSelectorPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val palette = LocalAsmoGlassPalette.current
+    val palette = LocalLucentPalette.current
     val tint = Color(profile.accentTint)
 
-    GlassCapsule(
+    LucentCapsule(
         onClick = onClick,
         elevated = expanded,
-        modifier = modifier.height(42.dp),
+        modifier = modifier.height(44.dp),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp),
+            modifier = Modifier.padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(
                 modifier = Modifier
@@ -349,15 +318,15 @@ private fun ProfileSelectorPill(
                     .background(tint.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = AsmoIcons.forProfile(profile.iconKey),
-                    contentDescription = null,
+                GeometricProfileIcon(
+                    iconKey = profile.iconKey,
                     tint = tint,
-                    modifier = Modifier.size(13.dp),
+                    modifier = Modifier.size(12.dp),
                 )
             }
             Text(
                 text = profile.name,
+                fontFamily = GeistFontFamily,
                 color = palette.primaryText,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -384,24 +353,24 @@ private fun SearchTabsPill(
     onQueryChange: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val palette = LocalAsmoGlassPalette.current
-    GlassCapsule(
-        modifier = modifier.height(42.dp),
+    val palette = LocalLucentPalette.current
+    LucentCapsule(
+        modifier = modifier.height(46.dp),
         elevation = 8.dp,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 imageVector = AsmoIcons.Search,
                 contentDescription = null,
                 tint = palette.secondaryText,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(17.dp),
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Box(
                 modifier = Modifier.weight(1f),
                 contentAlignment = Alignment.CenterStart,
@@ -409,6 +378,7 @@ private fun SearchTabsPill(
                 if (query.isEmpty()) {
                     Text(
                         text = "Search Tabs",
+                        fontFamily = GeistFontFamily,
                         color = palette.secondaryText.copy(alpha = 0.78f),
                         fontSize = 14.sp,
                         maxLines = 1,
@@ -420,10 +390,11 @@ private fun SearchTabsPill(
                     singleLine = true,
                     maxLines = 1,
                     textStyle = TextStyle(
+                        fontFamily = GeistFontFamily,
                         color = palette.primaryText,
                         fontSize = 14.sp,
                     ),
-                    cursorBrush = SolidColor(palette.accentBlue),
+                    cursorBrush = SolidColor(palette.accent),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -434,7 +405,7 @@ private fun SearchTabsPill(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(20.dp)
+                        .size(22.dp)
                         .clip(CircleShape)
                         .background(palette.subtleControlFill)
                         .clickable { onQueryChange("") },
@@ -461,13 +432,13 @@ private fun TabPreviewCard(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val palette = LocalAsmoGlassPalette.current
+    val palette = LocalLucentPalette.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val dismissThresholdPx = with(density) { 110.dp.toPx() }
     val swipeOffsetX = remember(tab.id) { Animatable(0f) }
 
-    val cardShape = RoundedCornerShape(18.dp)
+    val cardShape = RoundedCornerShape(24.dp)
     val imageBitmap = remember(tab.previewBitmap) {
         tab.previewBitmap?.asImageBitmap()
     }
@@ -483,16 +454,20 @@ private fun TabPreviewCard(
                     onDragEnd = {
                         scope.launch {
                             if (abs(swipeOffsetX.value) >= dismissThresholdPx) {
-                                val target = if (swipeOffsetX.value > 0f) dismissThresholdPx * 2.4f else -dismissThresholdPx * 2.4f
-                                swipeOffsetX.animateTo(target, GlassMotion.snappySpring())
+                                val target = if (swipeOffsetX.value > 0f) {
+                                    dismissThresholdPx * 2.4f
+                                } else {
+                                    -dismissThresholdPx * 2.4f
+                                }
+                                swipeOffsetX.animateTo(target, LucentMotion.snappySpring())
                                 onClose()
                             } else {
-                                swipeOffsetX.animateTo(0f, GlassMotion.snappySpring())
+                                swipeOffsetX.animateTo(0f, LucentMotion.snappySpring())
                             }
                         }
                     },
                     onDragCancel = {
-                        scope.launch { swipeOffsetX.animateTo(0f, GlassMotion.snappySpring()) }
+                        scope.launch { swipeOffsetX.animateTo(0f, LucentMotion.snappySpring()) }
                     },
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
@@ -509,26 +484,18 @@ private fun TabPreviewCard(
                 .fillMaxWidth()
                 .aspectRatio(0.78f)
                 .shadow(
-                    elevation = if (isActive) 16.dp else 8.dp,
+                    elevation = if (isActive) 14.dp else 8.dp,
                     shape = cardShape,
-                    ambientColor = if (isActive) accentColor.copy(alpha = 0.45f) else palette.shadowColor,
-                    spotColor = if (isActive) accentColor.copy(alpha = 0.45f) else palette.shadowColor,
+                    ambientColor = palette.shadowColor,
+                    spotColor = palette.shadowColor,
                 )
                 .clip(cardShape)
-                .background(
-                    if (palette.isDark) Color(0xFF1A1F29) else Color(0xFFFDFEFF),
-                )
+                .background(palette.elevatedFill)
                 .then(
                     if (isActive) {
-                        Modifier.border(
-                            BorderStroke(2.dp, accentColor),
-                            cardShape,
-                        )
+                        Modifier.border(BorderStroke(1.8.dp, accentColor), cardShape)
                     } else {
-                        Modifier.border(
-                            BorderStroke(0.85.dp, palette.specularBorderBrush()),
-                            cardShape,
-                        )
+                        Modifier.border(BorderStroke(0.75.dp, palette.hairlineBorder), cardShape)
                     },
                 )
                 .clickable(onClick = onSelect),
@@ -547,17 +514,15 @@ private fun TabPreviewCard(
                 )
             }
 
-            // Close button pinned to top-right
+            // Close pill pinned top-right
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(8.dp)
+                    .padding(10.dp)
                     .size(28.dp)
                     .clip(CircleShape)
-                    .background(
-                        if (palette.isDark) Color(0xCC222733) else Color(0xDDF2F4F8),
-                    )
-                    .border(0.75.dp, palette.specularBorderBrush(), CircleShape)
+                    .background(palette.surfaceFill)
+                    .border(0.75.dp, palette.hairlineBorder, CircleShape)
                     .clickable(onClick = onClose),
                 contentAlignment = Alignment.Center,
             ) {
@@ -570,24 +535,28 @@ private fun TabPreviewCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(7.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
-        // Compact bottom badge + page title
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.padding(horizontal = 4.dp),
         ) {
-            val badgeText = tab.displayDomain.firstOrNull()?.uppercaseChar()?.toString() ?: "A"
+            val badgeText = if (tab.isHomeScreen) {
+                "A"
+            } else {
+                tab.displayDomain.firstOrNull()?.uppercaseChar()?.toString() ?: "A"
+            }
             Box(
                 modifier = Modifier
                     .size(16.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(RoundedCornerShape(5.dp))
                     .background(accentColor.copy(alpha = 0.18f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = badgeText,
+                    fontFamily = GeistFontFamily,
                     color = accentColor,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
@@ -595,6 +564,7 @@ private fun TabPreviewCard(
             }
             Text(
                 text = tab.title.ifBlank { tab.displayDomain },
+                fontFamily = GeistFontFamily,
                 color = palette.primaryText,
                 fontSize = 12.sp,
                 fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
@@ -610,20 +580,42 @@ private fun FallbackTabPreview(
     tab: BrowserTab,
     accentColor: Color,
 ) {
-    val palette = LocalAsmoGlassPalette.current
+    val palette = LocalLucentPalette.current
+
+    if (tab.isHomeScreen) {
+        val colors = if (palette.isDark) {
+            listOf(Color(0xFF254D7D), Color(0xFF3B5A8E), Color(0xFF6B4B77))
+        } else {
+            listOf(Color(0xFF7CC6FE), Color(0xFFA2D2FF), Color(0xFFFFC8DD))
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.linearGradient(
+                        colors = colors,
+                        start = Offset.Zero,
+                        end = Offset(400f, 600f),
+                    ),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "asmo",
+                fontFamily = GeistFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 20.sp,
+                color = if (palette.isDark) Color.White.copy(alpha = 0.85f) else Color(0xFF151924).copy(alpha = 0.78f),
+            )
+        }
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = if (palette.isDark) {
-                        listOf(Color(0xFF202634), Color(0xFF141822))
-                    } else {
-                        listOf(Color(0xFFF6F9FE), Color(0xFFE9EFF8))
-                    },
-                ),
-            )
-            .padding(14.dp),
+            .background(palette.elevatedFill)
+            .padding(16.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -632,11 +624,12 @@ private fun FallbackTabPreview(
             modifier = Modifier
                 .size(46.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(accentColor.copy(alpha = 0.18f)),
+                .background(accentColor.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = monogram,
+                fontFamily = GeistFontFamily,
                 color = accentColor,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
@@ -645,6 +638,7 @@ private fun FallbackTabPreview(
         Spacer(modifier = Modifier.height(10.dp))
         Text(
             text = tab.displayDomain,
+            fontFamily = GeistFontFamily,
             color = palette.primaryText,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
@@ -656,6 +650,7 @@ private fun FallbackTabPreview(
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = tab.title,
+                fontFamily = GeistFontFamily,
                 color = palette.secondaryText,
                 fontSize = 11.sp,
                 maxLines = 2,
@@ -673,26 +668,25 @@ private fun OverviewEmptyState(
     onClearSearch: () -> Unit,
     onCreateNewTab: () -> Unit,
 ) {
-    val palette = LocalAsmoGlassPalette.current
+    val palette = LocalLucentPalette.current
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(bottom = 96.dp),
+            .padding(bottom = 104.dp),
         contentAlignment = Alignment.Center,
     ) {
-        LiquidGlassSurface(
-            shape = RoundedCornerShape(26.dp),
+        LucentDialogSurface(
             modifier = Modifier.padding(horizontal = 24.dp),
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 26.dp, vertical = 24.dp),
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Icon(
                     imageVector = if (hasSearchQuery) AsmoIcons.Search else if (isPrivateMode) AsmoIcons.PrivateMask else AsmoIcons.Tabs,
                     contentDescription = null,
-                    tint = if (isPrivateMode) palette.privateAccent else palette.accentBlue,
+                    tint = if (isPrivateMode) palette.privateAccent else palette.accent,
                     modifier = Modifier.size(30.dp),
                 )
                 Text(
@@ -701,32 +695,35 @@ private fun OverviewEmptyState(
                         isPrivateMode -> "Private Browsing"
                         else -> "No Open Tabs"
                     },
+                    fontFamily = GeistFontFamily,
                     color = palette.primaryText,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
                     text = when {
-                        hasSearchQuery -> "Try a different keyword or clear the search filter."
-                        isPrivateMode -> "Private tabs stay isolated from your regular tabs and vanish when closed."
-                        else -> "Tap + below to open a fresh tab."
+                        hasSearchQuery -> "Try another search phrase or clear your filter."
+                        isPrivateMode -> "Private tabs stay separate from your profile tabs and clear when closed."
+                        else -> "Tap + below to open a fresh Home tab."
                     },
+                    fontFamily = GeistFontFamily,
                     color = palette.secondaryText,
                     fontSize = 13.sp,
                     textAlign = TextAlign.Center,
                 )
                 Spacer(modifier = Modifier.height(2.dp))
-                GlassCapsule(
+                LucentCapsule(
                     onClick = if (hasSearchQuery) onClearSearch else onCreateNewTab,
                     elevated = true,
-                    modifier = Modifier.height(38.dp),
+                    modifier = Modifier.height(40.dp),
                 ) {
                     Text(
                         text = if (hasSearchQuery) "Clear Search" else "New Tab",
-                        color = palette.accentBlue,
+                        fontFamily = GeistFontFamily,
+                        color = palette.accent,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 18.dp),
+                        modifier = Modifier.padding(horizontal = 20.dp),
                     )
                 }
             }
@@ -743,22 +740,20 @@ private fun OverviewBottomDock(
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val palette = LocalAsmoGlassPalette.current
+    val palette = LocalLucentPalette.current
     val tabsLabel = "$normalTabCount ${if (normalTabCount == 1) "Tab" else "Tabs"}"
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        // Left: + New Tab button
-        GlassCircleButton(
+        LucentCircleButton(
             onClick = onCreateNewTab,
-            size = 48.dp,
-            elevated = true,
+            size = 56.dp,
         ) {
             Icon(
                 imageVector = AsmoIcons.Plus,
@@ -768,12 +763,11 @@ private fun OverviewBottomDock(
             )
         }
 
-        // Center: Segmented [ Private | {N} Tabs ] pill with spring sliding thumb
-        GlassCapsule(
+        LucentCapsule(
             modifier = Modifier
-                .width(204.dp)
-                .height(48.dp),
-            fillColorOverride = palette.glassSegmentedTrack,
+                .width(210.dp)
+                .height(52.dp),
+            fillColorOverride = palette.segmentedTrack,
         ) {
             BoxWithConstraints(
                 modifier = Modifier
@@ -783,19 +777,18 @@ private fun OverviewBottomDock(
                 val segmentWidth = maxWidth / 2f
                 val thumbOffset by animateDpAsState(
                     targetValue = if (isPrivateMode) 0.dp else segmentWidth,
-                    animationSpec = GlassMotion.playfulSpring(),
-                    label = "privateTabsThumb",
+                    animationSpec = LucentMotion.playfulSpring(),
+                    label = "lucentPrivateTabsThumb",
                 )
 
-                // Sliding thumb
                 Box(
                     modifier = Modifier
                         .offset(x = thumbOffset)
                         .width(segmentWidth)
                         .fillMaxHeight()
-                        .shadow(4.dp, RoundedCornerShape(50), ambientColor = palette.shadowColor)
-                        .clip(RoundedCornerShape(50))
-                        .background(palette.glassSegmentedThumb),
+                        .shadow(4.dp, CircleShape, ambientColor = palette.shadowColor)
+                        .clip(CircleShape)
+                        .background(palette.segmentedThumb),
                 )
 
                 Row(modifier = Modifier.fillMaxSize()) {
@@ -803,7 +796,7 @@ private fun OverviewBottomDock(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(50))
+                            .clip(CircleShape)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -813,7 +806,7 @@ private fun OverviewBottomDock(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
                                 imageVector = AsmoIcons.PrivateMask,
@@ -823,6 +816,7 @@ private fun OverviewBottomDock(
                             )
                             Text(
                                 text = "Private",
+                                fontFamily = GeistFontFamily,
                                 color = if (isPrivateMode) palette.primaryText else palette.secondaryText,
                                 fontSize = 13.sp,
                                 fontWeight = if (isPrivateMode) FontWeight.SemiBold else FontWeight.Medium,
@@ -835,7 +829,7 @@ private fun OverviewBottomDock(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(50))
+                            .clip(CircleShape)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -845,6 +839,7 @@ private fun OverviewBottomDock(
                     ) {
                         Text(
                             text = tabsLabel,
+                            fontFamily = GeistFontFamily,
                             color = if (!isPrivateMode) palette.primaryText else palette.secondaryText,
                             fontSize = 13.sp,
                             fontWeight = if (!isPrivateMode) FontWeight.SemiBold else FontWeight.Medium,
@@ -855,17 +850,17 @@ private fun OverviewBottomDock(
             }
         }
 
-        // Right: Vibrant iOS-blue Checkmark Done button
-        GlassCircleButton(
+        LucentCircleButton(
             onClick = onDone,
-            size = 48.dp,
-            fillColorOverride = palette.accentBlue,
+            size = 56.dp,
+            fillColorOverride = palette.accent,
+            borderColorOverride = Color.Transparent,
         ) {
             Icon(
                 imageVector = AsmoIcons.Check,
                 contentDescription = "Done",
                 tint = Color.White,
-                modifier = Modifier.size(21.dp),
+                modifier = Modifier.size(22.dp),
             )
         }
     }

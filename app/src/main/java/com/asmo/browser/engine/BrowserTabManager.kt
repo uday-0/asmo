@@ -35,7 +35,7 @@ class BrowserTabManager(
         val activeProfileId = profileStore.loadActiveProfileId(loadedProfiles)
         val initialTab = buildTabRecord(
             id = newTabId(),
-            url = AppConfig.DEFAULT_HOMEPAGE_URL,
+            url = "",
             isPrivate = false,
         )
         createSession(
@@ -169,7 +169,7 @@ class BrowserTabManager(
         }
         if (delta > 0 && currentIndex == tabs.lastIndex) {
             createTab(
-                initialUrl = AppConfig.DEFAULT_HOMEPAGE_URL,
+                initialUrl = "",
                 isPrivate = state.isPrivateMode,
                 switchToNew = true,
             )
@@ -179,7 +179,7 @@ class BrowserTabManager(
     }
 
     fun createTab(
-        initialUrl: String = AppConfig.DEFAULT_HOMEPAGE_URL,
+        initialUrl: String = "",
         isPrivate: Boolean = _workspaceState.value.isPrivateMode,
         switchToNew: Boolean = true,
     ): String {
@@ -263,7 +263,7 @@ class BrowserTabManager(
         if (remaining.isEmpty()) {
             val replacement = buildTabRecord(
                 id = newTabId(),
-                url = AppConfig.DEFAULT_HOMEPAGE_URL,
+                url = "",
                 isPrivate = false,
             )
             createSession(tab = replacement, profileId = profileId, isPrivate = false)
@@ -303,7 +303,7 @@ class BrowserTabManager(
             state.profileTabs[profileId].orEmpty().forEach { destroySession(it.id) }
             val replacement = buildTabRecord(
                 id = newTabId(),
-                url = AppConfig.DEFAULT_HOMEPAGE_URL,
+                url = "",
                 isPrivate = false,
             )
             createSession(tab = replacement, profileId = profileId, isPrivate = false)
@@ -326,7 +326,7 @@ class BrowserTabManager(
                 if (existing.isEmpty()) {
                     val fresh = buildTabRecord(
                         id = newTabId(),
-                        url = AppConfig.DEFAULT_HOMEPAGE_URL,
+                        url = "",
                         isPrivate = false,
                     )
                     createSession(tab = fresh, profileId = profileId, isPrivate = false)
@@ -362,7 +362,7 @@ class BrowserTabManager(
         if (existingTabs.isEmpty()) {
             val fresh = buildTabRecord(
                 id = newTabId(),
-                url = AppConfig.DEFAULT_HOMEPAGE_URL,
+                url = "",
                 isPrivate = false,
             )
             createSession(tab = fresh, profileId = profileId, isPrivate = false)
@@ -408,7 +408,7 @@ class BrowserTabManager(
 
         val initialTab = buildTabRecord(
             id = newTabId(),
-            url = AppConfig.DEFAULT_HOMEPAGE_URL,
+            url = "",
             isPrivate = false,
         )
         createSession(tab = initialTab, profileId = newProfile.id, isPrivate = false)
@@ -489,8 +489,16 @@ class BrowserTabManager(
     }
 
     private fun updateTabFromController(tabId: String, browserState: BrowserState) {
-        val domain = UrlResolver.extractDisplayDomain(browserState.currentUrl)
-        val displayTitle = browserState.title.takeIf { it.isNotBlank() } ?: domain
+        val domain = if (browserState.isHomeScreen) {
+            "Search or enter URL"
+        } else {
+            UrlResolver.extractDisplayDomain(browserState.currentUrl)
+        }
+        val displayTitle = if (browserState.isHomeScreen) {
+            "Home"
+        } else {
+            browserState.title.takeIf { it.isNotBlank() } ?: domain
+        }
         val progressFraction = (browserState.progress / 100f).coerceIn(0f, 1f)
 
         mutateTab(tabId) { tab ->
@@ -503,6 +511,9 @@ class BrowserTabManager(
                 canGoBack = browserState.canGoBack,
                 canGoForward = browserState.canGoForward,
                 isDesktopMode = browserState.isDesktopMode,
+                isHomeScreen = browserState.isHomeScreen,
+                scrollDirection = browserState.scrollDirection,
+                scrollEventSeq = browserState.scrollEventSeq,
             )
         }
     }
@@ -543,13 +554,16 @@ class BrowserTabManager(
         url: String,
         isPrivate: Boolean,
     ): BrowserTab {
-        val domain = UrlResolver.extractDisplayDomain(url)
+        val isHome = url.isBlank()
+        val domain = if (isHome) "Search or enter URL" else UrlResolver.extractDisplayDomain(url)
+        val title = if (isHome) "Home" else domain
         return BrowserTab(
             id = id,
-            title = domain,
+            title = title,
             url = url,
             displayDomain = domain,
             isPrivate = isPrivate,
+            isHomeScreen = isHome,
         )
     }
 

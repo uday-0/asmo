@@ -32,8 +32,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.asmo.browser.engine.BrowserTab
-import com.asmo.browser.ui.theme.LiquidGlassSurface
-import com.asmo.browser.ui.theme.LocalAsmoGlassPalette
+import com.asmo.browser.ui.theme.GeistFontFamily
+import com.asmo.browser.ui.theme.LocalLucentPalette
+import com.asmo.browser.ui.theme.LucentDialogSurface
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -47,8 +48,9 @@ fun MoreActionsMenu(
     onSharePage: () -> Unit,
     onCheckUpdates: () -> Unit,
 ) {
-    val palette = LocalAsmoGlassPalette.current
+    val palette = LocalLucentPalette.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val canShare = activeTab != null && !activeTab.isHomeScreen && activeTab.url.isNotBlank()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -61,29 +63,27 @@ fun MoreActionsMenu(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 16.dp),
         ) {
-            LiquidGlassSurface(
-                elevated = true,
-                shape = RoundedCornerShape(28.dp),
-                elevation = 20.dp,
+            LucentDialogSurface(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    // Header summary of current tab
                     if (activeTab != null) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
-                                text = activeTab.title.ifBlank { activeTab.displayDomain },
+                                text = activeTab.title.ifBlank { "Home" },
+                                fontFamily = GeistFontFamily,
                                 color = palette.primaryText,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -92,6 +92,7 @@ fun MoreActionsMenu(
                             )
                             Text(
                                 text = activeTab.displayDomain,
+                                fontFamily = GeistFontFamily,
                                 color = palette.secondaryText,
                                 fontSize = 12.sp,
                                 maxLines = 1,
@@ -106,7 +107,6 @@ fun MoreActionsMenu(
                         )
                     }
 
-                    // Primary quick grid actions
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -133,6 +133,7 @@ fun MoreActionsMenu(
                         QuickMenuTile(
                             icon = AsmoIcons.Share,
                             label = "Share Page",
+                            enabled = canShare,
                             onClick = {
                                 onDismiss()
                                 onSharePage()
@@ -141,11 +142,10 @@ fun MoreActionsMenu(
                         )
                     }
 
-                    // Action list card
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(22.dp))
                             .background(palette.subtleControlFill),
                     ) {
                         Row(
@@ -164,6 +164,7 @@ fun MoreActionsMenu(
                             Spacer(modifier = Modifier.size(12.dp))
                             Text(
                                 text = "Desktop Site",
+                                fontFamily = GeistFontFamily,
                                 color = palette.primaryText,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium,
@@ -174,7 +175,7 @@ fun MoreActionsMenu(
                                 onCheckedChange = { onToggleDesktopMode() },
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = Color.White,
-                                    checkedTrackColor = palette.accentBlue,
+                                    checkedTrackColor = palette.accent,
                                     uncheckedThumbColor = palette.secondaryText,
                                     uncheckedTrackColor = palette.subtleControlFill,
                                 ),
@@ -209,16 +210,19 @@ private fun QuickMenuTile(
     icon: ImageVector,
     label: String,
     badge: String? = null,
+    enabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val palette = LocalAsmoGlassPalette.current
+    val palette = LocalLucentPalette.current
+    val contentColor = if (enabled) palette.primaryText else palette.secondaryText.copy(alpha = 0.45f)
+
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(palette.subtleControlFill)
-            .clickable(onClick = onClick)
-            .padding(vertical = 12.dp, horizontal = 8.dp),
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 13.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -226,7 +230,7 @@ private fun QuickMenuTile(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = palette.primaryText,
+                tint = contentColor,
                 modifier = Modifier
                     .padding(horizontal = 8.dp, vertical = 2.dp)
                     .size(22.dp),
@@ -235,11 +239,12 @@ private fun QuickMenuTile(
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(palette.accentBlue)
+                        .background(palette.accent)
                         .padding(horizontal = 5.dp, vertical = 1.dp),
                 ) {
                     Text(
                         text = badge,
+                        fontFamily = GeistFontFamily,
                         color = Color.White,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
@@ -249,7 +254,8 @@ private fun QuickMenuTile(
         }
         Text(
             text = label,
-            color = palette.primaryText,
+            fontFamily = GeistFontFamily,
+            color = contentColor,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
@@ -263,14 +269,19 @@ fun MenuRowItem(
     icon: ImageVector,
     label: String,
     tint: Color? = null,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    val palette = LocalAsmoGlassPalette.current
-    val resolvedTint = tint ?: palette.primaryText
+    val palette = LocalLucentPalette.current
+    val resolvedTint = when {
+        !enabled -> palette.secondaryText.copy(alpha = 0.45f)
+        tint != null -> tint
+        else -> palette.primaryText
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -283,6 +294,7 @@ fun MenuRowItem(
         Spacer(modifier = Modifier.size(12.dp))
         Text(
             text = label,
+            fontFamily = GeistFontFamily,
             color = resolvedTint,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium,

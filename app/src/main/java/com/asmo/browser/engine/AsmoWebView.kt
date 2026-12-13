@@ -25,11 +25,16 @@ class AsmoWebView : WPEView {
     private val inputMethodManager: InputMethodManager?
         get() = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
 
+    var onScrollDirectionChanged: ((WebScrollDirection) -> Unit)? = null
+
     private var activeInputState: WebInputState = WebInputState()
     private var activeInputConnection: AsmoInputConnection? = null
     private var cachedBeforeCursor: String = ""
     private var lastEditTimestampMs: Long = 0L
     private var isPollingActive: Boolean = false
+    private var lastScrollSeq: Int = 0
+    private var isScrollTrackingActive: Boolean = false
+    private var scrollStopAtMs: Long = 0L
 
     private var downX: Float = 0f
     private var downY: Float = 0f
@@ -45,6 +50,16 @@ class AsmoWebView : WPEView {
             }
             refreshDomInputState(showKeyboardIfEditable = false)
             mainHandler.postDelayed(this, FOCUS_POLL_INTERVAL_MS)
+        }
+    }
+    private val scrollPollRunnable = object : Runnable {
+        override fun run() {
+            if (!isAttachedToWindow || SystemClock.uptimeMillis() >= scrollStopAtMs) {
+                isScrollTrackingActive = false
+                return
+            }
+            pollScrollDirection()
+            mainHandler.postDelayed(this, SCROLL_POLL_INTERVAL_MS)
         }
     }
 
@@ -73,8 +88,9 @@ class AsmoWebView : WPEView {
                 isPotentialTap = false
             }
             MotionEvent.ACTION_MOVE -> {
-                if (isPotentialTap && hypot(ev.x - downX, ev.y - downY) > touchSlop) {
+                if (hypot(ev.x - downX, ev.y - downY) > touchSlop) {
                     isPotentialTap = false
+                    scheduleScrollTracking(TOUCH_SCROLL_TRACK_MS)
                 }
             }
             MotionEvent.ACTION_UP -> {
@@ -82,6 +98,8 @@ class AsmoWebView : WPEView {
                     refreshDomInputState(showKeyboardIfEditable = true)
                     mainHandler.postDelayed(delayedRefreshShort, TAP_REFRESH_SHORT_MS)
                     mainHandler.postDelayed(delayedRefreshLong, TAP_REFRESH_LONG_MS)
+                } else {
+                    scheduleScrollTracking(FLING_SCROLL_TRACK_MS)
                 }
                 isPotentialTap = false
             }
@@ -106,12 +124,15 @@ class AsmoWebView : WPEView {
     override fun onDetachedFromWindow() {
         cancelDelayedRefreshes()
         stopFocusPolling()
+        stopScrollTracking()
         activeInputConnection = null
         super.onDetachedFromWindow()
     }
 
     fun onPageFinished() {
+        lastScrollSeq = 0
         evaluateJavascript(WebImeJsScripts.INSTALL_BRIDGE_JS, null)
+        evaluateJavascript(WebScrollJsScripts.INSTALL_SCROLL_LISTENER_JS, null)
         refreshDomInputState(showKeyboardIfEditable = false)
     }
 
@@ -286,6 +307,46 @@ class AsmoWebView : WPEView {
         mainHandler.removeCallbacks(delayedRefreshLong)
     }
 
+    private fun scheduleScrollTracking(durationMs: Long) {
+        if (!isAttachedToWindow || onScrollDirectionChanged == null) return
+        val newDeadline = SystemClock.uptimeMillis() + durationMs
+        if (newDeadline > scrollStopAtMs) {
+            scrollStopAtMs = newDeadline
+        }
+        if (!isScrollTrackingActive) {
+            isScrollTrackingActive = true
+            pollScrollDirection()
+            mainHandler.postDelayed(scrollPollRunnable, SCROLL_POLL_INTERVAL_MS)
+        }
+    }
+
+    private fun stopScrollTracking() {
+        if (!isScrollTrackingActive) return
+        isScrollTrackingActive = false
+        mainHandler.removeCallbacks(scrollPollRunnable)
+    }
+
+    private fun pollScrollDirection() {
+        if (!isAttachedToWindow) return
+        evaluateJavascript(WebScrollJsScripts.READ_SCROLL_STATE_CALL) { raw ->
+            val cleaned = raw?.trim()?.trim('"') ?: return@evaluateJavascript
+            val parts = cleaned.split(':')
+            if (parts.size != 2) return@evaluateJavascript
+            val seq = parts[1].toIntOrNull() ?: return@evaluateJavascript
+            if (seq <= lastScrollSeq) return@evaluateJavascript
+
+            val direction = when (parts[0]) {
+                "down" -> WebScrollDirection.DOWN
+                "up" -> WebScrollDirection.UP
+                else -> return@evaluateJavascript
+            }
+            lastScrollSeq = seq
+            runOnMainThread {
+                onScrollDirectionChanged?.invoke(direction)
+            }
+        }
+    }
+
     private inline fun runOnMainThread(crossinline block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             block()
@@ -303,6 +364,9 @@ class AsmoWebView : WPEView {
         const val TAP_REFRESH_SHORT_MS = 80L
         const val TAP_REFRESH_LONG_MS = 220L
         const val FOCUS_POLL_INTERVAL_MS = 250L
+        const val SCROLL_POLL_INTERVAL_MS = 90L
+        const val TOUCH_SCROLL_TRACK_MS = 350L
+        const val FLING_SCROLL_TRACK_MS = 950L
         const val RECENT_EDIT_GRACE_MS = 300L
         const val MAX_CACHED_CURSOR_CHARS = 64
     }

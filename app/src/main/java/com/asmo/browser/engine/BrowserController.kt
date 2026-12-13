@@ -18,14 +18,20 @@ import org.wpewebkit.wpeview.WPEView
 import org.wpewebkit.wpeview.WPEViewClient
 
 class BrowserController(
-    initialUrl: String = AppConfig.DEFAULT_HOMEPAGE_URL,
+    initialUrl: String = "",
 ) {
-    private val _state = MutableStateFlow(BrowserState(currentUrl = initialUrl))
+    private val startsAtHome = initialUrl.isBlank()
+    private val _state = MutableStateFlow(
+        BrowserState(
+            currentUrl = initialUrl,
+            title = if (startsAtHome) "Home" else UrlResolver.extractDisplayDomain(initialUrl),
+            isHomeScreen = startsAtHome,
+        ),
+    )
     val state: StateFlow<BrowserState> = _state.asStateFlow()
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var wpeView: WPEView? = null
-    private var hasLoadedInitialPage = false
     // WKWebView initializes canGoBack/canGoForward to true until onTitleChanged fires.
     private var hasEngineNavigationState = false
 
@@ -41,22 +47,37 @@ class BrowserController(
         view.settings.mediaPlaybackRequiresUserGesture = false
         applyDesktopUserAgent(view, _state.value.isDesktopMode)
 
+        (view as? AsmoWebView)?.onScrollDirectionChanged = { direction ->
+            if (!_state.value.isHomeScreen) {
+                _state.update { current ->
+                    current.copy(
+                        scrollDirection = direction,
+                        scrollEventSeq = current.scrollEventSeq + 1,
+                    )
+                }
+            }
+        }
+
         view.setWPEViewClient(
             object : WPEViewClient() {
                 override fun onPageStarted(view: WPEView, url: String) {
+                    if (_state.value.isHomeScreen) return
                     val activeUrl = resolveActiveUrl(view, url)
                     _state.update { current ->
                         current.copy(
                             currentUrl = activeUrl ?: current.currentUrl,
                             isLoading = true,
                             progress = view.progress.coerceIn(0, 100),
-                            canGoBack = if (hasEngineNavigationState) view.canGoBack() else false,
+                            canGoBack = true,
                             canGoForward = if (hasEngineNavigationState) view.canGoForward() else false,
+                            scrollDirection = WebScrollDirection.UP,
+                            scrollEventSeq = current.scrollEventSeq + 1,
                         )
                     }
                 }
 
                 override fun onPageFinished(view: WPEView, url: String) {
+                    if (_state.value.isHomeScreen) return
                     (view as? AsmoWebView)?.onPageFinished()
                     val activeUrl = resolveActiveUrl(view, url)
                     _state.update { current ->
@@ -64,7 +85,7 @@ class BrowserController(
                             currentUrl = activeUrl ?: current.currentUrl,
                             isLoading = false,
                             progress = 100,
-                            canGoBack = if (hasEngineNavigationState) view.canGoBack() else false,
+                            canGoBack = true,
                             canGoForward = if (hasEngineNavigationState) view.canGoForward() else false,
                         )
                     }
@@ -75,6 +96,7 @@ class BrowserController(
         view.setWPEChromeClient(
             object : WPEChromeClient {
                 override fun onProgressChanged(view: WPEView, progress: Int) {
+                    if (_state.value.isHomeScreen) return
                     val clamped = progress.coerceIn(0, 100)
                     _state.update { current ->
                         current.copy(
@@ -85,13 +107,14 @@ class BrowserController(
                 }
 
                 override fun onReceivedTitle(view: WPEView, title: String) {
+                    if (_state.value.isHomeScreen) return
                     hasEngineNavigationState = true
                     val activeUrl = resolveActiveUrl(view, null)
                     _state.update { current ->
                         current.copy(
                             title = title,
                             currentUrl = activeUrl ?: current.currentUrl,
-                            canGoBack = view.canGoBack(),
+                            canGoBack = true,
                             canGoForward = view.canGoForward(),
                         )
                     }
@@ -99,14 +122,14 @@ class BrowserController(
             },
         )
 
-        val urlToLoad = _state.value.currentUrl.ifBlank { AppConfig.DEFAULT_HOMEPAGE_URL }
-        if (!hasLoadedInitialPage) {
-            hasLoadedInitialPage = true
+        val currentState = _state.value
+        if (!currentState.isHomeScreen && currentState.currentUrl.isNotBlank()) {
+            view.loadUrl(currentState.currentUrl)
         }
-        view.loadUrl(urlToLoad)
     }
 
     fun detach(view: WPEView) {
+        (view as? AsmoWebView)?.onScrollDirectionChanged = null
         if (wpeView === view) {
             wpeView = null
         }
@@ -119,27 +142,46 @@ class BrowserController(
     }
 
     fun loadUrl(url: String) {
-        _state.update { it.copy(currentUrl = url, isLoading = true, progress = 0) }
+        val isBlank = url.isBlank() || url.equals("about:blank", ignoreCase = true)
+        if (isBlank) {
+            returnToHomeScreen()
+            return
+        }
+        _state.update { current ->
+            current.copy(
+                currentUrl = url,
+                title = UrlResolver.extractDisplayDomain(url),
+                isHomeScreen = false,
+                isLoading = true,
+                progress = 0,
+                canGoBack = true,
+                scrollDirection = WebScrollDirection.UP,
+                scrollEventSeq = current.scrollEventSeq + 1,
+            )
+        }
         wpeView?.loadUrl(url)
     }
 
     fun goBack(): Boolean {
-        val view = wpeView ?: return false
-        if (!_state.value.canGoBack || !view.canGoBack()) {
-            return false
+        if (_state.value.isHomeScreen) return false
+        val view = wpeView
+        if (view != null && hasEngineNavigationState && view.canGoBack()) {
+            view.goBack()
+            return true
         }
-        view.goBack()
+        returnToHomeScreen()
         return true
     }
 
     fun goForward() {
         val view = wpeView ?: return
-        if (_state.value.canGoForward && view.canGoForward()) {
+        if (!_state.value.isHomeScreen && _state.value.canGoForward && view.canGoForward()) {
             view.goForward()
         }
     }
 
     fun reload() {
+        if (_state.value.isHomeScreen) return
         wpeView?.reload()
     }
 
@@ -148,16 +190,39 @@ class BrowserController(
         _state.update { it.copy(isLoading = false) }
     }
 
+    fun returnToHomeScreen() {
+        hasEngineNavigationState = false
+        wpeView?.let { view ->
+            view.stopLoading()
+            view.loadUrl("about:blank")
+        }
+        _state.update { current ->
+            current.copy(
+                currentUrl = "",
+                title = "Home",
+                progress = 0,
+                isLoading = false,
+                canGoBack = false,
+                canGoForward = false,
+                isHomeScreen = true,
+                scrollDirection = WebScrollDirection.NONE,
+                scrollEventSeq = current.scrollEventSeq + 1,
+            )
+        }
+    }
+
     fun setDesktopMode(enabled: Boolean) {
         if (_state.value.isDesktopMode == enabled) return
         _state.update { it.copy(isDesktopMode = enabled) }
         val view = wpeView ?: return
         applyDesktopUserAgent(view, enabled)
-        view.reload()
+        if (!_state.value.isHomeScreen) {
+            view.reload()
+        }
     }
 
     fun capturePreview(maxWidthPx: Int = 360, onCaptured: (Bitmap?) -> Unit) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+        if (_state.value.isHomeScreen || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             onCaptured(null)
             return
         }
@@ -206,6 +271,7 @@ class BrowserController(
     }
 
     fun destroy() {
+        (wpeView as? AsmoWebView)?.onScrollDirectionChanged = null
         wpeView?.destroy()
         wpeView = null
     }
@@ -228,7 +294,7 @@ class BrowserController(
 
     private fun resolveActiveUrl(view: WPEView, fallbackUrl: String?): String? {
         val viewUrl = view.url?.takeIf { it.isNotBlank() && it != "about:blank" }
-        if (viewUrl != null) return viewUrl
-        return fallbackUrl?.takeIf { it.isNotBlank() && it != "about:blank" }
+        val fallback = fallbackUrl?.takeIf { it.isNotBlank() && it != "about:blank" }
+        return viewUrl ?: fallback
     }
 }

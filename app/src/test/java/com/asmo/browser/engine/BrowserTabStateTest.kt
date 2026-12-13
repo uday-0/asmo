@@ -8,25 +8,54 @@ import org.junit.Test
 
 class BrowserTabStateTest {
     @Test
-    fun `profile icon wire key resolves case insensitively with safe fallback`() {
-        assertEquals(ProfileIconKey.BRIEFCASE, ProfileIconKey.fromWireKey("briefcase"))
-        assertEquals(ProfileIconKey.CODE, ProfileIconKey.fromWireKey("CODE"))
-        assertEquals(ProfileIconKey.PERSON, ProfileIconKey.fromWireKey("unknown_icon"))
-        assertEquals(ProfileIconKey.PERSON, ProfileIconKey.fromWireKey(null))
+    fun `geometric profile icon wire keys resolve cleanly including legacy migration`() {
+        assertEquals(ProfileIconKey.CIRCLE, ProfileIconKey.fromWireKey("circle"))
+        assertEquals(ProfileIconKey.DIAMOND, ProfileIconKey.fromWireKey("DIAMOND"))
+        assertEquals(ProfileIconKey.ORBIT, ProfileIconKey.fromWireKey("orbit"))
+        assertEquals(ProfileIconKey.HEXAGON, ProfileIconKey.fromWireKey("hexagon"))
+        assertEquals(ProfileIconKey.SQUARE, ProfileIconKey.fromWireKey("briefcase"))
+        assertEquals(ProfileIconKey.CROSS, ProfileIconKey.fromWireKey("code"))
+        assertEquals(ProfileIconKey.CIRCLE, ProfileIconKey.fromWireKey("unknown_icon"))
+        assertEquals(ProfileIconKey.CIRCLE, ProfileIconKey.fromWireKey(null))
+        assertEquals(8, ProfileIconKey.entries.size)
     }
 
     @Test
-    fun `workspace state partitions normal profile tabs and private tabs`() {
-        val personalTab1 = BrowserTab(id = "p1", title = "Google", url = "https://www.google.com")
-        val personalTab2 = BrowserTab(id = "p2", title = "GitHub", url = "https://github.com")
-        val workTab = BrowserTab(id = "w1", title = "Docs", url = "https://developer.android.com")
-        val privateTab = BrowserTab(id = "priv1", title = "Secret", url = "https://duckduckgo.com", isPrivate = true)
+    fun `new tabs default to home screen state and workspace partitions spaces`() {
+        val homeTab = BrowserTab(id = "home1")
+        assertTrue(homeTab.isHomeScreen)
+        assertEquals("", homeTab.url)
+        assertEquals("Home", homeTab.title)
+        assertEquals("Search or enter URL", homeTab.displayDomain)
+
+        val loadedTab = BrowserTab(
+            id = "p2",
+            title = "GitHub",
+            url = "https://github.com",
+            displayDomain = "github.com",
+            isHomeScreen = false,
+        )
+        val workTab = BrowserTab(
+            id = "w1",
+            title = "Docs",
+            url = "https://developer.android.com",
+            displayDomain = "developer.android.com",
+            isHomeScreen = false,
+        )
+        val privateTab = BrowserTab(
+            id = "priv1",
+            title = "Secret",
+            url = "https://duckduckgo.com",
+            displayDomain = "duckduckgo.com",
+            isPrivate = true,
+            isHomeScreen = false,
+        )
 
         val workProfile = BrowserProfile(
             id = "work",
             name = "Work",
-            iconKey = ProfileIconKey.BRIEFCASE,
-            accentTint = 0xFF5856D6L,
+            iconKey = ProfileIconKey.SQUARE,
+            accentTint = 0xFF635BFFL,
         )
 
         val normalState = BrowserWorkspaceState(
@@ -34,7 +63,7 @@ class BrowserTabStateTest {
             activeProfileId = BrowserProfile.DEFAULT_PROFILE_ID,
             isPrivateMode = false,
             profileTabs = mapOf(
-                BrowserProfile.DEFAULT_PROFILE_ID to listOf(personalTab1, personalTab2),
+                BrowserProfile.DEFAULT_PROFILE_ID to listOf(homeTab, loadedTab),
                 "work" to listOf(workTab),
             ),
             privateTabs = listOf(privateTab),

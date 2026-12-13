@@ -41,9 +41,11 @@ import androidx.compose.ui.window.Dialog
 import com.asmo.browser.engine.BrowserProfile
 import com.asmo.browser.engine.ProfileIconKey
 import com.asmo.browser.ui.components.AsmoIcons
-import com.asmo.browser.ui.theme.GlassCapsule
-import com.asmo.browser.ui.theme.LiquidGlassSurface
-import com.asmo.browser.ui.theme.LocalAsmoGlassPalette
+import com.asmo.browser.ui.components.GeometricProfileIcon
+import com.asmo.browser.ui.theme.GeistFontFamily
+import com.asmo.browser.ui.theme.LocalLucentPalette
+import com.asmo.browser.ui.theme.LucentCapsule
+import com.asmo.browser.ui.theme.LucentDialogSurface
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -51,17 +53,14 @@ fun CreateProfileDialog(
     onCreate: (name: String, iconKey: ProfileIconKey, accentTint: Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val palette = LocalAsmoGlassPalette.current
+    val palette = LocalLucentPalette.current
     var name by remember { mutableStateOf("") }
-    var selectedIcon by remember { mutableStateOf(ProfileIconKey.BRIEFCASE) }
+    var selectedIcon by remember { mutableStateOf(ProfileIconKey.RING) }
     var selectedTint by remember { mutableLongStateOf(BrowserProfile.ACCENT_OPTIONS.first()) }
     val trimmedName = name.trim()
 
     Dialog(onDismissRequest = onDismiss) {
-        LiquidGlassSurface(
-            elevated = true,
-            shape = RoundedCornerShape(26.dp),
-            elevation = 24.dp,
+        LucentDialogSurface(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
@@ -72,23 +71,25 @@ fun CreateProfileDialog(
             ) {
                 Text(
                     text = "New Profile",
+                    fontFamily = GeistFontFamily,
                     color = palette.primaryText,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
 
-                // Name field
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(CircleShape)
                         .background(palette.subtleControlFill)
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .border(0.75.dp, palette.hairlineBorder, CircleShape)
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     if (name.isEmpty()) {
                         Text(
                             text = "Profile Name (e.g. Work, Study)",
+                            fontFamily = GeistFontFamily,
                             color = palette.secondaryText.copy(alpha = 0.72f),
                             fontSize = 15.sp,
                             maxLines = 1,
@@ -100,18 +101,20 @@ fun CreateProfileDialog(
                         singleLine = true,
                         maxLines = 1,
                         textStyle = TextStyle(
+                            fontFamily = GeistFontFamily,
                             color = palette.primaryText,
                             fontSize = 15.sp,
                         ),
-                        cursorBrush = SolidColor(palette.accentBlue),
+                        cursorBrush = SolidColor(palette.accent),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
 
-                // Icon Picker
+                // 8 Geometric Shape Picker
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "ICON",
+                        text = "MARK",
+                        fontFamily = GeistFontFamily,
                         color = palette.secondaryText,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -129,7 +132,7 @@ fun CreateProfileDialog(
                                     .size(40.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (isSelected) accentColor.copy(alpha = 0.22f)
+                                        if (isSelected) accentColor.copy(alpha = 0.20f)
                                         else palette.subtleControlFill,
                                     )
                                     .then(
@@ -142,9 +145,8 @@ fun CreateProfileDialog(
                                     .clickable { selectedIcon = iconKey },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(
-                                    imageVector = AsmoIcons.forProfile(iconKey),
-                                    contentDescription = iconKey.label,
+                                GeometricProfileIcon(
+                                    iconKey = iconKey,
                                     tint = if (isSelected) accentColor else palette.primaryText,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -153,10 +155,11 @@ fun CreateProfileDialog(
                     }
                 }
 
-                // Color Picker
+                // Accent Tint Picker
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "ACCENT COLOR",
+                        text = "TINT",
+                        fontFamily = GeistFontFamily,
                         color = palette.secondaryText,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -202,20 +205,21 @@ fun CreateProfileDialog(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    GlassCapsule(
+                    LucentCapsule(
                         onClick = onDismiss,
-                        modifier = Modifier.height(40.dp),
+                        modifier = Modifier.height(42.dp),
                     ) {
                         Text(
                             text = "Cancel",
+                            fontFamily = GeistFontFamily,
                             color = palette.secondaryText,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 16.dp),
+                            modifier = Modifier.padding(horizontal = 18.dp),
                         )
                     }
                     Spacer(modifier = Modifier.width(10.dp))
-                    GlassCapsule(
+                    LucentCapsule(
                         onClick = {
                             if (trimmedName.isNotEmpty()) {
                                 onCreate(trimmedName, selectedIcon, selectedTint)
@@ -223,18 +227,20 @@ fun CreateProfileDialog(
                         },
                         enabled = trimmedName.isNotEmpty(),
                         fillColorOverride = if (trimmedName.isNotEmpty()) {
-                            palette.accentBlue
+                            palette.accent
                         } else {
                             palette.subtleControlFill
                         },
-                        modifier = Modifier.height(40.dp),
+                        borderColorOverride = Color.Transparent,
+                        modifier = Modifier.height(42.dp),
                     ) {
                         Text(
                             text = "Create",
+                            fontFamily = GeistFontFamily,
                             color = if (trimmedName.isNotEmpty()) Color.White else palette.secondaryText,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 18.dp),
+                            modifier = Modifier.padding(horizontal = 20.dp),
                         )
                     }
                 }
@@ -252,23 +258,21 @@ fun ManageProfilesDialog(
     onDeleteProfile: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val palette = LocalAsmoGlassPalette.current
+    val palette = LocalLucentPalette.current
 
     Dialog(onDismissRequest = onDismiss) {
-        LiquidGlassSurface(
-            elevated = true,
-            shape = RoundedCornerShape(26.dp),
-            elevation = 24.dp,
+        LucentDialogSurface(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(
                     text = "Manage Profiles",
+                    fontFamily = GeistFontFamily,
                     color = palette.primaryText,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -277,7 +281,7 @@ fun ManageProfilesDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(22.dp))
                         .background(palette.subtleControlFill),
                 ) {
                     profiles.forEachIndexed { index, profile ->
@@ -286,27 +290,27 @@ fun ManageProfilesDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(30.dp)
                                     .clip(CircleShape)
-                                    .background(tint.copy(alpha = 0.18f)),
+                                    .background(tint.copy(alpha = 0.16f)),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(
-                                    imageVector = AsmoIcons.forProfile(profile.iconKey),
-                                    contentDescription = null,
+                                GeometricProfileIcon(
+                                    iconKey = profile.iconKey,
                                     tint = tint,
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(15.dp),
                                 )
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = profile.name,
+                                    fontFamily = GeistFontFamily,
                                     color = palette.primaryText,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Medium,
@@ -319,6 +323,7 @@ fun ManageProfilesDialog(
                                         if (profile.id == activeProfileId) append(" • Active")
                                         if (profile.isDefault) append(" • Default")
                                     },
+                                    fontFamily = GeistFontFamily,
                                     color = palette.secondaryText,
                                     fontSize = 12.sp,
                                 )
@@ -357,44 +362,47 @@ fun ManageProfilesDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    GlassCapsule(
+                    LucentCapsule(
                         onClick = {
                             onDismiss()
                             onCreateProfileClick()
                         },
-                        modifier = Modifier.height(40.dp),
+                        modifier = Modifier.height(42.dp),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Icon(
                                 imageVector = AsmoIcons.Plus,
                                 contentDescription = null,
-                                tint = palette.accentBlue,
+                                tint = palette.accent,
                                 modifier = Modifier.size(16.dp),
                             )
                             Text(
                                 text = "New Profile",
-                                color = palette.accentBlue,
+                                fontFamily = GeistFontFamily,
+                                color = palette.accent,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
                     }
 
-                    GlassCapsule(
+                    LucentCapsule(
                         onClick = onDismiss,
-                        fillColorOverride = palette.accentBlue,
-                        modifier = Modifier.height(40.dp),
+                        fillColorOverride = palette.accent,
+                        borderColorOverride = Color.Transparent,
+                        modifier = Modifier.height(42.dp),
                     ) {
                         Text(
                             text = "Done",
+                            fontFamily = GeistFontFamily,
                             color = Color.White,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 18.dp),
+                            modifier = Modifier.padding(horizontal = 20.dp),
                         )
                     }
                 }

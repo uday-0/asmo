@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,10 +33,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.asmo.browser.engine.AsmoWebView
 import com.asmo.browser.engine.BrowserWorkspaceState
 import com.asmo.browser.engine.ProfileIconKey
+import com.asmo.browser.engine.WebScrollDirection
+import com.asmo.browser.ui.components.BottomBarMode
 import com.asmo.browser.ui.components.CompactBottomBar
 import com.asmo.browser.ui.components.MoreActionsMenu
-import com.asmo.browser.ui.theme.GlassMotion
-import com.asmo.browser.ui.theme.LocalAsmoGlassPalette
+import com.asmo.browser.ui.theme.LocalLucentPalette
+import com.asmo.browser.ui.theme.LucentMotion
 import com.asmo.browser.updater.ReleaseInfo
 import com.asmo.browser.updater.UpdateUiState
 
@@ -80,11 +83,11 @@ fun BrowserScreen(
     onConfirmUpdate: (ReleaseInfo) -> Unit,
     onDismissUpdate: () -> Unit,
 ) {
-    val palette = LocalAsmoGlassPalette.current
+    val palette = LocalLucentPalette.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    var isEditingAddress by remember { mutableStateOf(false) }
+    var bottomBarMode by remember { mutableStateOf(BottomBarMode.EXPANDED_BAR) }
     var isTabOverviewOpen by remember { mutableStateOf(false) }
     var isMoreMenuOpen by remember { mutableStateOf(false) }
     var isProfileSwitcherOpen by remember { mutableStateOf(false) }
@@ -93,41 +96,71 @@ fun BrowserScreen(
 
     val activeTab = workspaceState.activeTab
     val activeTabId = workspaceState.activeTabId
-    val isOverlayBlockingWeb = isTabOverviewOpen ||
+    val isHomeScreen = activeTab?.isHomeScreen != false
+
+    // Synchronize scroll direction with BottomBarMode while keeping Home Screen expanded
+    LaunchedEffect(activeTabId, isHomeScreen) {
+        if (bottomBarMode != BottomBarMode.EDITING_URL) {
+            bottomBarMode = BottomBarMode.EXPANDED_BAR
+        }
+    }
+
+    LaunchedEffect(activeTab?.id, activeTab?.scrollEventSeq, isHomeScreen) {
+        if (bottomBarMode == BottomBarMode.EDITING_URL) return@LaunchedEffect
+        if (isHomeScreen) {
+            bottomBarMode = BottomBarMode.EXPANDED_BAR
+            return@LaunchedEffect
+        }
+        when (activeTab?.scrollDirection) {
+            WebScrollDirection.DOWN -> bottomBarMode = BottomBarMode.COLLAPSED_PILL
+            WebScrollDirection.UP -> bottomBarMode = BottomBarMode.EXPANDED_BAR
+            WebScrollDirection.NONE,
+            null,
+            -> Unit
+        }
+    }
+
+    val isOverlayBlockingWeb = isHomeScreen ||
+        isTabOverviewOpen ||
         isMoreMenuOpen ||
-        isEditingAddress ||
+        bottomBarMode == BottomBarMode.EDITING_URL ||
         isProfileSwitcherOpen ||
         isCreateProfileDialogOpen ||
         isManageProfilesDialogOpen ||
         (updateState !is UpdateUiState.Idle && updateState !is UpdateUiState.Checking)
 
-    fun dismissOverlaysAndKeyboard() {
+    fun dismissFocusAndKeyboard() {
         focusManager.clearFocus()
         keyboardController?.hide()
     }
 
     fun openTabOverview() {
-        isEditingAddress = false
+        if (bottomBarMode == BottomBarMode.EDITING_URL) {
+            bottomBarMode = BottomBarMode.EXPANDED_BAR
+        }
         isMoreMenuOpen = false
-        dismissOverlaysAndKeyboard()
+        dismissFocusAndKeyboard()
         onCapturePreview()
         isTabOverviewOpen = true
     }
 
     fun closeTabOverview() {
-        dismissOverlaysAndKeyboard()
+        dismissFocusAndKeyboard()
         isProfileSwitcherOpen = false
         onLeaveOverview()
+        bottomBarMode = BottomBarMode.EXPANDED_BAR
         isTabOverviewOpen = false
     }
 
+    // Smart Android Back priority:
+    // 1. Popovers / menus / dialogs -> 2. EDITING_URL -> 3. Tab Overview -> 4. WPEView back or return to Home -> 5. Exit app
     val canHandleBack = isCreateProfileDialogOpen ||
         isManageProfilesDialogOpen ||
         isProfileSwitcherOpen ||
         isMoreMenuOpen ||
-        isEditingAddress ||
+        bottomBarMode == BottomBarMode.EDITING_URL ||
         isTabOverviewOpen ||
-        (activeTab?.canGoBack == true)
+        !isHomeScreen
 
     BackHandler(enabled = canHandleBack) {
         when {
@@ -135,12 +168,15 @@ fun BrowserScreen(
             isManageProfilesDialogOpen -> isManageProfilesDialogOpen = false
             isProfileSwitcherOpen -> isProfileSwitcherOpen = false
             isMoreMenuOpen -> isMoreMenuOpen = false
-            isEditingAddress -> {
-                dismissOverlaysAndKeyboard()
-                isEditingAddress = false
+            bottomBarMode == BottomBarMode.EDITING_URL -> {
+                dismissFocusAndKeyboard()
+                bottomBarMode = BottomBarMode.EXPANDED_BAR
             }
             isTabOverviewOpen -> closeTabOverview()
-            else -> onBack()
+            !isHomeScreen -> {
+                bottomBarMode = BottomBarMode.EXPANDED_BAR
+                onBack()
+            }
         }
     }
 
@@ -153,9 +189,9 @@ fun BrowserScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (palette.isDark) palette.backdropTop else palette.glassElevatedFill),
+            .background(palette.backdropTop),
     ) {
-        // Persistent native WPEWebView host supporting instant multi-tab switching without teardown
+        // Persistent WPEView host (defers WPEView creation while active tab is on Home Screen)
         AndroidView(
             factory = { context ->
                 WebHostContainer(context).apply {
@@ -173,8 +209,7 @@ fun BrowserScreen(
                     ViewGroup.FOCUS_AFTER_DESCENDANTS
                 }
 
-                // Ensure the active tab's retained WPEView is instantiated and attached
-                if (activeTabId != null) {
+                if (activeTabId != null && !isHomeScreen) {
                     val activeView = getOrCreateWebView(activeTabId, host.context)
                     if (activeView != null && activeView.parent !== host) {
                         (activeView.parent as? ViewGroup)?.removeView(activeView)
@@ -188,17 +223,16 @@ fun BrowserScreen(
                     }
                 }
 
-                // Synchronize visibility & remove closed/destroyed tab views
                 val retainedById = getRetainedWebViews().toMap()
                 val retainedViews = retainedById.values.toSet()
-                val activeView = activeTabId?.let { retainedById[it] }
+                val visibleTargetView = if (!isHomeScreen) activeTabId?.let { retainedById[it] } else null
 
                 for (i in host.childCount - 1 downTo 0) {
                     val child = host.getChildAt(i)
                     if (child !in retainedViews) {
                         host.removeViewAt(i)
                     } else {
-                        child.visibility = if (child === activeView) View.VISIBLE else View.GONE
+                        child.visibility = if (child === visibleTargetView) View.VISIBLE else View.GONE
                     }
                 }
             },
@@ -208,57 +242,75 @@ fun BrowserScreen(
                 .imePadding(),
         )
 
-        // Floating Safari-style 3-capsule bottom bar (and active URL editor overlay)
+        // Default Light-Blue & Pink Organic Gradient Home Screen when isHomeScreen == true
+        AnimatedVisibility(
+            visible = isHomeScreen && !isTabOverviewOpen,
+            enter = fadeIn(LucentMotion.snappySpring()),
+            exit = fadeOut(LucentMotion.snappySpring()),
+        ) {
+            HomeScreenCanvas(
+                isPrivateMode = workspaceState.isPrivateMode,
+                activeProfile = workspaceState.activeProfile,
+            )
+        }
+
+        // Floating Three-State Lucent Bottom Bar & Horizontal Carousel
         AnimatedVisibility(
             visible = !isTabOverviewOpen,
-            enter = fadeIn(GlassMotion.snappySpring()) +
-                slideInVertically(GlassMotion.snappySpring()) { it / 2 },
-            exit = fadeOut(GlassMotion.snappySpring()) +
-                slideOutVertically(GlassMotion.snappySpring()) { it / 2 },
+            enter = fadeIn(LucentMotion.snappySpring()) +
+                slideInVertically(LucentMotion.snappySpring()) { it / 2 },
+            exit = fadeOut(LucentMotion.snappySpring()) +
+                slideOutVertically(LucentMotion.snappySpring()) { it / 2 },
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             CompactBottomBar(
+                tabs = workspaceState.currentSpaceTabs,
                 activeTab = activeTab,
                 tabIndex = workspaceState.activeTabIndex,
-                tabCount = workspaceState.currentSpaceTabs.size,
                 isPrivateMode = workspaceState.isPrivateMode,
-                isEditingAddress = isEditingAddress,
+                mode = bottomBarMode,
+                onExpandFromCollapsed = {
+                    bottomBarMode = BottomBarMode.EXPANDED_BAR
+                },
                 onBeginEditAddress = {
-                    isEditingAddress = true
+                    bottomBarMode = BottomBarMode.EDITING_URL
                 },
                 onCancelEditAddress = {
-                    dismissOverlaysAndKeyboard()
-                    isEditingAddress = false
+                    dismissFocusAndKeyboard()
+                    bottomBarMode = BottomBarMode.EXPANDED_BAR
                 },
                 onSubmitAddress = { query ->
                     onSubmitAddress(query)
-                    isEditingAddress = false
+                    bottomBarMode = BottomBarMode.EXPANDED_BAR
                 },
-                onBack = { onBack() },
+                onBack = {
+                    bottomBarMode = BottomBarMode.EXPANDED_BAR
+                    onBack()
+                },
                 onForward = onForward,
                 onReloadOrStop = onReloadOrStop,
                 onSwitchAdjacentTab = onSwitchAdjacentTab,
                 onOpenTabOverview = { openTabOverview() },
                 onOpenMoreMenu = {
-                    dismissOverlaysAndKeyboard()
+                    dismissFocusAndKeyboard()
                     isMoreMenuOpen = true
                 },
             )
         }
 
-        // Full-Screen Safari 2-Column Tab Overview Overlay
+        // Full-Screen 2-Column Lucent Tab Overview
         AnimatedVisibility(
             visible = isTabOverviewOpen,
-            enter = fadeIn(GlassMotion.snappySpring()) +
-                scaleIn(GlassMotion.snappySpring(), initialScale = 0.92f),
-            exit = fadeOut(GlassMotion.snappySpring()) +
-                scaleOut(GlassMotion.snappySpring(), targetScale = 0.94f),
+            enter = fadeIn(LucentMotion.snappySpring()) +
+                scaleIn(LucentMotion.snappySpring(), initialScale = 0.92f),
+            exit = fadeOut(LucentMotion.snappySpring()) +
+                scaleOut(LucentMotion.snappySpring(), targetScale = 0.94f),
         ) {
             TabOverviewScreen(
                 workspaceState = workspaceState,
                 isProfileSwitcherOpen = isProfileSwitcherOpen,
                 onToggleProfileSwitcher = {
-                    dismissOverlaysAndKeyboard()
+                    dismissFocusAndKeyboard()
                     isProfileSwitcherOpen = !isProfileSwitcherOpen
                 },
                 onSelectTab = { tabId ->
@@ -281,7 +333,7 @@ fun BrowserScreen(
             )
         }
 
-        // Anchored Frosted Glass Profile Switcher Popover
+        // Profile Switcher Popover
         ProfileSwitcherPopover(
             visible = isTabOverviewOpen && isProfileSwitcherOpen,
             profiles = workspaceState.profiles,
@@ -292,7 +344,7 @@ fun BrowserScreen(
             onDismiss = { isProfileSwitcherOpen = false },
         )
 
-        // Floating Glass More Actions Bottom Sheet
+        // Lucent More Actions Menu
         if (isMoreMenuOpen) {
             MoreActionsMenu(
                 activeTab = activeTab,
@@ -301,7 +353,7 @@ fun BrowserScreen(
                 onOpenAllTabs = { openTabOverview() },
                 onNewTab = {
                     onCreateNewTab()
-                    isEditingAddress = true
+                    bottomBarMode = BottomBarMode.EXPANDED_BAR
                 },
                 onToggleDesktopMode = onToggleDesktopMode,
                 onSharePage = {
@@ -314,7 +366,6 @@ fun BrowserScreen(
             )
         }
 
-        // Profile Creation & Management Dialogs
         if (isCreateProfileDialogOpen) {
             CreateProfileDialog(
                 onCreate = { name, iconKey, accentTint ->
@@ -337,7 +388,7 @@ fun BrowserScreen(
             )
         }
 
-        // Preserved GitHub Releases Self-Updater Dialog
+        // Self-updater Lucent Dialog
         UpdateDialog(
             state = updateState,
             onConfirmUpdate = onConfirmUpdate,

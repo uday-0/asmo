@@ -1,13 +1,12 @@
 package com.asmo.browser.engine
 
 import android.graphics.Bitmap
-import com.asmo.browser.config.AppConfig
 
 data class BrowserTab(
     val id: String,
-    val title: String,
-    val url: String = AppConfig.DEFAULT_HOMEPAGE_URL,
-    val displayDomain: String = UrlResolver.extractDisplayDomain(url),
+    val title: String = "Home",
+    val url: String = "",
+    val displayDomain: String = "Search or enter URL",
     val loadingProgress: Float = 0f,
     val isLoading: Boolean = false,
     val canGoBack: Boolean = false,
@@ -15,6 +14,9 @@ data class BrowserTab(
     val isDesktopMode: Boolean = false,
     val previewBitmap: Bitmap? = null,
     val isPrivate: Boolean = false,
+    val isHomeScreen: Boolean = true,
+    val scrollDirection: WebScrollDirection = WebScrollDirection.NONE,
+    val scrollEventSeq: Int = 0,
 )
 
 data class BrowserWorkspaceState(

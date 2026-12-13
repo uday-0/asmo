@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,9 +37,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.asmo.browser.engine.BrowserProfile
 import com.asmo.browser.ui.components.AsmoIcons
-import com.asmo.browser.ui.theme.GlassMotion
-import com.asmo.browser.ui.theme.LiquidGlassSurface
-import com.asmo.browser.ui.theme.LocalAsmoGlassPalette
+import com.asmo.browser.ui.components.GeometricProfileIcon
+import com.asmo.browser.ui.theme.GeistFontFamily
+import com.asmo.browser.ui.theme.LocalLucentPalette
+import com.asmo.browser.ui.theme.LucentDialogSurface
+import com.asmo.browser.ui.theme.LucentMotion
 
 @Composable
 fun ProfileSwitcherPopover(
@@ -53,12 +54,12 @@ fun ProfileSwitcherPopover(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val palette = LocalAsmoGlassPalette.current
+    val palette = LocalLucentPalette.current
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(GlassMotion.snappySpring()),
-        exit = fadeOut(GlassMotion.snappySpring()),
+        enter = fadeIn(LucentMotion.snappySpring()),
+        exit = fadeOut(LucentMotion.snappySpring()),
         modifier = modifier.fillMaxSize(),
     ) {
         Box(
@@ -74,15 +75,15 @@ fun ProfileSwitcherPopover(
         ) {
             AnimatedVisibility(
                 visible = visible,
-                enter = fadeIn(GlassMotion.snappySpring()) +
+                enter = fadeIn(LucentMotion.snappySpring()) +
                     scaleIn(
-                        animationSpec = GlassMotion.snappySpring(),
+                        animationSpec = LucentMotion.snappySpring(),
                         initialScale = 0.86f,
                         transformOrigin = TransformOrigin(0.5f, 0f),
                     ),
-                exit = fadeOut(GlassMotion.snappySpring()) +
+                exit = fadeOut(LucentMotion.snappySpring()) +
                     scaleOut(
-                        animationSpec = GlassMotion.snappySpring(),
+                        animationSpec = LucentMotion.snappySpring(),
                         targetScale = 0.90f,
                         transformOrigin = TransformOrigin(0.5f, 0f),
                     ),
@@ -90,31 +91,29 @@ fun ProfileSwitcherPopover(
                 Box(
                     modifier = Modifier
                         .statusBarsPadding()
-                        .padding(top = 56.dp, start = 24.dp, end = 24.dp)
+                        .padding(top = 60.dp, start = 24.dp, end = 24.dp)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = {},
                         ),
                 ) {
-                    LiquidGlassSurface(
-                        elevated = true,
-                        shape = RoundedCornerShape(22.dp),
-                        elevation = 22.dp,
-                        modifier = Modifier.widthIn(min = 240.dp, max = 290.dp),
+                    LucentDialogSurface(
+                        modifier = Modifier.widthIn(min = 248.dp, max = 300.dp),
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 8.dp),
+                                .padding(vertical = 10.dp),
                         ) {
                             Text(
                                 text = "PROFILES",
+                                fontFamily = GeistFontFamily,
                                 color = palette.secondaryText,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 letterSpacing = 0.8.sp,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
                             )
 
                             profiles.forEach { profile ->
@@ -129,7 +128,7 @@ fun ProfileSwitcherPopover(
                                             onSelectProfile(profile.id)
                                             onDismiss()
                                         }
-                                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Box(
@@ -140,7 +139,7 @@ fun ProfileSwitcherPopover(
                                             Icon(
                                                 imageVector = AsmoIcons.Check,
                                                 contentDescription = "Active profile",
-                                                tint = palette.accentBlue,
+                                                tint = palette.accent,
                                                 modifier = Modifier.size(15.dp),
                                             )
                                         }
@@ -152,14 +151,13 @@ fun ProfileSwitcherPopover(
                                         modifier = Modifier
                                             .size(26.dp)
                                             .clip(CircleShape)
-                                            .background(tint.copy(alpha = 0.18f)),
+                                            .background(tint.copy(alpha = 0.16f)),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Icon(
-                                            imageVector = AsmoIcons.forProfile(profile.iconKey),
-                                            contentDescription = null,
+                                        GeometricProfileIcon(
+                                            iconKey = profile.iconKey,
                                             tint = tint,
-                                            modifier = Modifier.size(14.dp),
+                                            modifier = Modifier.size(13.dp),
                                         )
                                     }
 
@@ -167,6 +165,7 @@ fun ProfileSwitcherPopover(
 
                                     Text(
                                         text = profile.name,
+                                        fontFamily = GeistFontFamily,
                                         color = palette.primaryText,
                                         fontSize = 15.sp,
                                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
@@ -179,6 +178,7 @@ fun ProfileSwitcherPopover(
 
                                     Text(
                                         text = count.toString(),
+                                        fontFamily = GeistFontFamily,
                                         color = palette.secondaryText,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Medium,
@@ -201,19 +201,20 @@ fun ProfileSwitcherPopover(
                                         onDismiss()
                                         onCreateProfileClick()
                                     }
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    .padding(horizontal = 18.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Icon(
                                     imageVector = AsmoIcons.Plus,
                                     contentDescription = null,
-                                    tint = palette.accentBlue,
+                                    tint = palette.accent,
                                     modifier = Modifier.size(17.dp),
                                 )
                                 Text(
                                     text = "New Profile",
-                                    color = palette.accentBlue,
+                                    fontFamily = GeistFontFamily,
+                                    color = palette.accent,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 )
