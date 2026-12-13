@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.viewinterop.AndroidView
+import com.asmo.browser.engine.AsmoWebView
 import com.asmo.browser.engine.BrowserState
 import com.asmo.browser.updater.ReleaseInfo
 import com.asmo.browser.updater.UpdateUiState
@@ -93,7 +94,7 @@ fun BrowserScreen(
             ) {
                 AndroidView(
                     factory = { context ->
-                        WPEView(context).apply {
+                        AsmoWebView(context).apply {
                             layoutParams = ViewGroup.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT,

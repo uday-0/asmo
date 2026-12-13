@@ -42,7 +42,7 @@ class BrowserController {
                 }
 
                 override fun onPageFinished(view: WPEView, url: String) {
-                    view.evaluateJavascript(SEARCH_ENTER_FIX_JS, null)
+                    (view as? AsmoWebView)?.onPageFinished()
                     val activeUrl = resolveActiveUrl(view, url)
                     _state.update { current ->
                         current.copy(
@@ -140,80 +140,5 @@ class BrowserController {
         val viewUrl = view.url?.takeIf { it.isNotBlank() && it != "about:blank" }
         if (viewUrl != null) return viewUrl
         return fallbackUrl?.takeIf { it.isNotBlank() && it != "about:blank" }
-    }
-
-    private companion object {
-        val SEARCH_ENTER_FIX_JS = """
-            (function() {
-              if (window.__asmoSearchEnterFixInstalled) return;
-              window.__asmoSearchEnterFixInstalled = true;
-
-              function isSearchInput(el) {
-                if (!el || el.nodeType !== 1) return false;
-                var form = el.form || (typeof el.closest === 'function' ? el.closest('form') : null);
-                if (!form) return false;
-                if (el.matches('textarea[name="q"], input[name="q"], input[type="search"], input[name="search_query"]')) {
-                  return true;
-                }
-                if (el.tagName === 'TEXTAREA') {
-                  var rowsAttr = el.getAttribute('rows');
-                  var enterHint = (el.getAttribute('enterkeyhint') || '').toLowerCase();
-                  var role = (el.getAttribute('role') || '').toLowerCase();
-                  if (rowsAttr === '1' || el.rows === 1 || enterHint === 'search' || role === 'searchbox') {
-                    return true;
-                  }
-                }
-                return false;
-              }
-
-              function submitParentForm(el) {
-                var form = el.form || (typeof el.closest === 'function' ? el.closest('form') : null);
-                if (!form) return;
-                try {
-                  if (typeof form.requestSubmit === 'function') {
-                    form.requestSubmit();
-                    return;
-                  }
-                } catch (_e) {}
-                form.submit();
-              }
-
-              var lastSubmitTs = 0;
-              function triggerSubmitOnce(el) {
-                var now = Date.now();
-                if (now - lastSubmitTs < 150) return;
-                lastSubmitTs = now;
-                submitParentForm(el);
-              }
-
-              document.addEventListener('keydown', function(event) {
-                if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
-                var target = event.target;
-                if (!isSearchInput(target)) return;
-                event.preventDefault();
-                triggerSubmitOnce(target);
-              }, true);
-
-              // WPEView forwards Enter via InputMethodContext.setContent("\n"), which can bypass keydown.
-              document.addEventListener('beforeinput', function(event) {
-                var target = event.target;
-                if (!isSearchInput(target)) return;
-                if (event.inputType === 'insertLineBreak' ||
-                    (event.inputType === 'insertText' && (event.data === '\n' || event.data === '\r'))) {
-                  event.preventDefault();
-                  triggerSubmitOnce(target);
-                }
-              }, true);
-
-              document.addEventListener('input', function(event) {
-                var target = event.target;
-                if (!isSearchInput(target)) return;
-                if (typeof target.value === 'string' && /[\r\n]/.test(target.value)) {
-                  target.value = target.value.replace(/[\r\n]+/g, '');
-                  triggerSubmitOnce(target);
-                }
-              }, true);
-            })();
-        """.trimIndent()
     }
 }
