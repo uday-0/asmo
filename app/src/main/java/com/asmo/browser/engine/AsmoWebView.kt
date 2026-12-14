@@ -35,7 +35,12 @@ class AsmoWebView : WPEView {
         get() = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
 
     var onScrollDirectionChanged: ((WebScrollDirection) -> Unit)? = null
+    var onPageAtTopChanged: ((Boolean) -> Unit)? = null
     var onScrollIdle: (() -> Unit)? = null
+    var onLongPressWindowReached: (() -> Unit)? = null
+
+    var isPageAtTop: Boolean = true
+        private set
 
     private var activeInputState: WebInputState = WebInputState()
     private var activeInputConnection: AsmoInputConnection? = null
@@ -131,7 +136,11 @@ class AsmoWebView : WPEView {
     )
 
     private val delayedRefreshShort = Runnable { refreshDomInputState(showKeyboardIfEditable = true) }
-    private val delayedRefreshLong = Runnable { refreshDomInputState(showKeyboardIfEditable = true) }
+    private val delayedLongPressCheck = Runnable {
+        if (!isDestroyedView && isAttachedToWindow) {
+            onLongPressWindowReached?.invoke()
+        }
+    }
     private val delayedScrollIdle = Runnable {
         if (!isDestroyedView && isAttachedToWindow) {
             onScrollIdle?.invoke()
@@ -193,13 +202,16 @@ class AsmoWebView : WPEView {
         if (ev.pointerCount >= 2 || isPinching || hadMultiTouch || ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
             scaleDetector.onTouchEvent(ev)
         }
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN || ev.actionMasked == MotionEvent.ACTION_UP || isPotentialTap) {
+        if (isPotentialTap && visualScale <= SNAP_BACK_MIN_SCALE &&
+            (ev.actionMasked == MotionEvent.ACTION_DOWN || ev.actionMasked == MotionEvent.ACTION_UP)
+        ) {
             doubleTapDetector.onTouchEvent(ev)
         }
 
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 mainHandler.removeCallbacks(delayedScrollIdle)
+                mainHandler.removeCallbacks(delayedLongPressCheck)
                 if (!isFocused) {
                     requestFocus()
                 }
@@ -212,9 +224,13 @@ class AsmoWebView : WPEView {
                 isZoomPanning = false
                 canceledSuperForZoom = false
                 cancelDelayedRefreshes()
+                if (ev.pointerCount == 1 && visualScale <= SNAP_BACK_MIN_SCALE) {
+                    mainHandler.postDelayed(delayedLongPressCheck, LONG_PRESS_CHECK_MS)
+                }
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 mainHandler.removeCallbacks(delayedScrollIdle)
+                mainHandler.removeCallbacks(delayedLongPressCheck)
                 isPotentialTap = false
                 hadMultiTouch = true
                 cancelDelayedRefreshes()
@@ -222,6 +238,7 @@ class AsmoWebView : WPEView {
                 return true
             }
             MotionEvent.ACTION_POINTER_UP -> {
+                mainHandler.removeCallbacks(delayedLongPressCheck)
                 if (ev.pointerCount >= 2) {
                     val remainingIdx = if (ev.actionIndex == 0) 1 else 0
                     lastPanX = ev.getX(remainingIdx)
@@ -233,8 +250,12 @@ class AsmoWebView : WPEView {
             }
             MotionEvent.ACTION_MOVE -> {
                 if (ev.pointerCount >= 2 || isPinching || hadMultiTouch) {
+                    mainHandler.removeCallbacks(delayedLongPressCheck)
                     sendCancelToSuperOnce(ev)
                     return true
+                }
+                if (hypot(ev.x - downX, ev.y - downY) > LONG_PRESS_MOVE_SLOP_PX) {
+                    mainHandler.removeCallbacks(delayedLongPressCheck)
                 }
                 if (visualScale > SNAP_BACK_MIN_SCALE) {
                     val movedPastSlop = hypot(ev.x - downX, ev.y - downY) > touchSlop
@@ -257,6 +278,7 @@ class AsmoWebView : WPEView {
                 }
             }
             MotionEvent.ACTION_UP -> {
+                mainHandler.removeCallbacks(delayedLongPressCheck)
                 if (hadMultiTouch || isZoomPanning || canceledSuperForZoom) {
                     isPotentialTap = false
                     isZoomPanning = false
@@ -265,16 +287,18 @@ class AsmoWebView : WPEView {
                     scheduleIdleSnapshot()
                     return true
                 }
-                if (isPotentialTap && ev.pointerCount == 1) {
-                    refreshDomInputState(showKeyboardIfEditable = true)
+                val wasTap = isPotentialTap && ev.pointerCount == 1
+                isPotentialTap = false
+                val superHandled = super.dispatchTouchEvent(ev)
+                if (wasTap) {
                     mainHandler.postDelayed(delayedRefreshShort, TAP_REFRESH_SHORT_MS)
-                    mainHandler.postDelayed(delayedRefreshLong, TAP_REFRESH_LONG_MS)
                 } else {
                     scheduleScrollTracking(FLING_SCROLL_TRACK_MS)
                 }
-                isPotentialTap = false
+                return superHandled
             }
             MotionEvent.ACTION_CANCEL -> {
+                mainHandler.removeCallbacks(delayedLongPressCheck)
                 isPotentialTap = false
                 isZoomPanning = false
                 isPinching = false
@@ -315,8 +339,11 @@ class AsmoWebView : WPEView {
         activeInputConnection = null
         cachedSurfaceView = null
         onScrollDirectionChanged = null
+        onPageAtTopChanged = null
         onScrollIdle = null
+        onLongPressWindowReached = null
         mainHandler.removeCallbacks(delayedScrollIdle)
+        mainHandler.removeCallbacks(delayedLongPressCheck)
         runCatching { super.destroy() }
     }
 
@@ -338,8 +365,13 @@ class AsmoWebView : WPEView {
     fun onPageFinished() {
         if (isDestroyedView) return
         lastScrollSeq = 0
-        safeEvaluateJavascript(WebImeJsScripts.INSTALL_BRIDGE_JS)
-        safeEvaluateJavascript(WebScrollJsScripts.INSTALL_SCROLL_LISTENER_JS)
+        if (!isPageAtTop) {
+            isPageAtTop = true
+            onPageAtTopChanged?.invoke(true)
+        }
+        safeEvaluateJavascript(
+            WebImeJsScripts.INSTALL_BRIDGE_JS + "\n" + WebScrollJsScripts.INSTALL_SCROLL_LISTENER_JS,
+        )
         refreshDomInputState(showKeyboardIfEditable = false)
     }
 
@@ -513,7 +545,7 @@ class AsmoWebView : WPEView {
 
     private fun cancelDelayedRefreshes() {
         mainHandler.removeCallbacks(delayedRefreshShort)
-        mainHandler.removeCallbacks(delayedRefreshLong)
+        mainHandler.removeCallbacks(delayedLongPressCheck)
     }
 
     private fun scheduleIdleSnapshot() {
@@ -636,8 +668,15 @@ class AsmoWebView : WPEView {
         safeEvaluateJavascript(WebScrollJsScripts.READ_SCROLL_STATE_CALL) { raw ->
             val cleaned = raw?.trim()?.trim('"') ?: return@safeEvaluateJavascript
             val parts = cleaned.split(':')
-            if (parts.size != 2) return@safeEvaluateJavascript
+            if (parts.size < 2) return@safeEvaluateJavascript
             val seq = parts[1].toIntOrNull() ?: return@safeEvaluateJavascript
+            val atTop = parts.getOrNull(2) == "1"
+            if (atTop != isPageAtTop) {
+                isPageAtTop = atTop
+                runOnMainThread {
+                    onPageAtTopChanged?.invoke(atTop)
+                }
+            }
             if (seq <= lastScrollSeq) return@safeEvaluateJavascript
 
             val direction = when (parts[0]) {
@@ -671,10 +710,11 @@ class AsmoWebView : WPEView {
     }
 
     private companion object {
-        const val TAP_REFRESH_SHORT_MS = 80L
-        const val TAP_REFRESH_LONG_MS = 220L
-        const val FOCUS_POLL_INTERVAL_MS = 250L
-        const val SCROLL_POLL_INTERVAL_MS = 180L
+        const val TAP_REFRESH_SHORT_MS = 90L
+        const val LONG_PRESS_CHECK_MS = 490L
+        const val LONG_PRESS_MOVE_SLOP_PX = 14f
+        const val FOCUS_POLL_INTERVAL_MS = 400L
+        const val SCROLL_POLL_INTERVAL_MS = 220L
         const val SCROLL_IDLE_SNAPSHOT_DELAY_MS = 700L
         const val TOUCH_SCROLL_TRACK_MS = 380L
         const val FLING_SCROLL_TRACK_MS = 700L

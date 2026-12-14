@@ -1,28 +1,49 @@
 package com.asmo.browser.shield
 
-import org.json.JSONArray
-import org.json.JSONObject
+import com.asmo.browser.config.PureJson
+
+data class ShieldHostPolicy(
+    val activeBlocking: Boolean,
+    val blockedDomains: Set<String>,
+    val exceptionDomains: Set<String>,
+    val urlSubstrings: List<String>,
+    val exceptionSubstrings: List<String>,
+    val cssSelectors: List<String>,
+    val scriptlets: List<ScriptletRule>,
+)
 
 object AsmoShieldInjector {
 
-    fun buildShieldInjectionJs(
+    fun buildHostPolicy(
         pageHost: String?,
         compiled: CompiledFilterSet,
         shieldEnabled: Boolean,
         isSitePaused: Boolean,
         blockPopups: Boolean,
         strictAntiTracking: Boolean = false,
-    ): String {
+    ): ShieldHostPolicy {
         val activeBlocking = shieldEnabled && !isSitePaused
         if (!activeBlocking) {
-            return buildDisabledOrPopupOnlyJs(blockPopups = blockPopups)
+            return ShieldHostPolicy(
+                activeBlocking = false,
+                blockedDomains = emptySet(),
+                exceptionDomains = emptySet(),
+                urlSubstrings = emptyList(),
+                exceptionSubstrings = emptyList(),
+                cssSelectors = emptyList(),
+                scriptlets = emptyList(),
+            )
         }
 
         val normalizedHost = ShieldState.normalizeHost(pageHost)
 
         val matchedCssSelectors = buildList {
             compiled.genericCosmeticSelectors.forEach { sel ->
-                if (sel !in compiled.cosmeticExceptions) {
+                // Avoid expensive :has(...) or universal * selectors that choke large shadow trees
+                if (sel !in compiled.cosmeticExceptions &&
+                    !sel.contains('*') &&
+                    !sel.contains(":has(")
+                ) {
                     add(sel)
                 }
             }
@@ -44,39 +65,37 @@ object AsmoShieldInjector {
             }
         }
 
-        val blockedDomainsJson = JSONArray()
         val combinedBlockedDomains = if (strictAntiTracking) {
             compiled.blockedDomains + STRICT_TRACKER_DOMAINS
         } else {
             compiled.blockedDomains
         }
-        combinedBlockedDomains.forEach { blockedDomainsJson.put(it) }
 
-        val exceptionDomainsJson = JSONArray()
-        compiled.exceptionDomains.forEach { exceptionDomainsJson.put(it) }
-
-        val urlSubstringsJson = JSONArray()
-        val exceptionUrlSubstringsJson = JSONArray()
+        val urlSubstrings = mutableListOf<String>()
+        val exceptionUrlSubstrings = mutableListOf<String>()
         compiled.networkRules.forEach { rule ->
             if (!rule.isDomainAnchor || rule.pattern.contains('/')) {
-                if (FilterRuleParser.domainMatches(normalizedHost, rule.includeDomains, rule.excludeDomains)) {
+                val anchorHost = if (rule.isDomainAnchor) {
+                    rule.pattern.substringBefore('/').removePrefix("www.")
+                } else {
+                    null
+                }
+                val relevantAnchor = anchorHost == null ||
+                    normalizedHost == null ||
+                    normalizedHost == anchorHost ||
+                    normalizedHost.endsWith(".$anchorHost")
+                if (relevantAnchor &&
+                    FilterRuleParser.domainMatches(normalizedHost, rule.includeDomains, rule.excludeDomains)
+                ) {
                     if (rule.isException) {
-                        exceptionUrlSubstringsJson.put(rule.pattern)
+                        exceptionUrlSubstrings += rule.pattern
                     } else {
-                        urlSubstringsJson.put(rule.pattern)
+                        urlSubstrings += rule.pattern
                     }
                 }
             }
         }
 
-        val cssText = if (matchedCssSelectors.isNotEmpty()) {
-            matchedCssSelectors.joinToString(",") +
-                "{display:none!important;visibility:hidden!important;height:0!important;min-height:0!important;pointer-events:none!important;}"
-        } else {
-            ""
-        }
-
-        val scriptletsJson = JSONArray()
         val activeScriptlets = linkedMapOf<String, ScriptletRule>()
         compiled.scriptletRules.forEach { rule ->
             if (FilterRuleParser.domainMatches(normalizedHost, rule.includeDomains, rule.excludeDomains)) {
@@ -88,16 +107,129 @@ object AsmoShieldInjector {
                 }
             }
         }
-        activeScriptlets.values.forEach { s ->
-            scriptletsJson.put(
-                JSONObject().apply {
-                    put("name", s.name)
-                    put("args", JSONArray(s.args))
-                },
-            )
+
+        return ShieldHostPolicy(
+            activeBlocking = true,
+            blockedDomains = combinedBlockedDomains,
+            exceptionDomains = compiled.exceptionDomains,
+            urlSubstrings = urlSubstrings,
+            exceptionSubstrings = exceptionUrlSubstrings,
+            cssSelectors = matchedCssSelectors,
+            scriptlets = activeScriptlets.values.toList(),
+        )
+    }
+
+    fun buildShieldInjectionJs(
+        pageHost: String?,
+        compiled: CompiledFilterSet,
+        shieldEnabled: Boolean,
+        isSitePaused: Boolean,
+        blockPopups: Boolean,
+        strictAntiTracking: Boolean = false,
+    ): String {
+        val policy = buildHostPolicy(
+            pageHost = pageHost,
+            compiled = compiled,
+            shieldEnabled = shieldEnabled,
+            isSitePaused = isSitePaused,
+            blockPopups = blockPopups,
+            strictAntiTracking = strictAntiTracking,
+        )
+        if (!policy.activeBlocking) {
+            return buildDisabledOrPopupOnlyJs(blockPopups = blockPopups)
         }
 
-        val quotedCss = JSONObject.quote(cssText)
+        val cssText = if (policy.cssSelectors.isNotEmpty()) {
+            policy.cssSelectors.joinToString(",") +
+                "{display:none!important;visibility:hidden!important;height:0!important;min-height:0!important;pointer-events:none!important;}"
+        } else {
+            ""
+        }
+
+        val blockedMapJs = encodeStringSetObject(policy.blockedDomains)
+        val exceptionMapJs = encodeStringSetObject(policy.exceptionDomains)
+        val urlSubstringsJson = PureJson.encode(policy.urlSubstrings)
+        val exceptionSubstringsJson = PureJson.encode(policy.exceptionSubstrings)
+
+        val scriptletsJson = PureJson.encode(
+            policy.scriptlets.map { s ->
+                linkedMapOf<String, Any?>(
+                    "name" to s.name,
+                    "args" to s.args,
+                )
+            },
+        )
+
+        val prunePaths = mutableListOf<List<String>>()
+        val pruneRootKeys = linkedSetOf<String>()
+        policy.scriptlets.forEach { scr ->
+            if (scr.name == "json-prune" && scr.args.isNotEmpty()) {
+                scr.args[0].split(WHITESPACE_REGEX).forEach { token ->
+                    val clean = token.trim()
+                    if (clean.isNotEmpty()) {
+                        val parts = clean.split('.').filter { it.isNotEmpty() }
+                        if (parts.isNotEmpty()) {
+                            prunePaths += parts
+                            pruneRootKeys += parts[0]
+                        }
+                    }
+                }
+            }
+        }
+        val jsonPruneBlockJs = if (prunePaths.isNotEmpty() && pruneRootKeys.isNotEmpty()) {
+            val prunePathsJson = PureJson.encode(prunePaths)
+            val pruneRootKeysJson = PureJson.encode(pruneRootKeys.toList())
+            """
+            |if (!window.__asmoJsonPruneInstalled) {
+            |  window.__asmoJsonPruneInstalled = true;
+            |  var prunePaths = $prunePathsJson;
+            |  var pruneRoots = $pruneRootKeysJson;
+            |  function fastPruneObject(obj) {
+            |    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+            |    var hasCandidate = false;
+            |    for (var rk = 0; rk < pruneRoots.length; rk++) {
+            |      if (obj[pruneRoots[rk]] !== undefined) {
+            |        hasCandidate = true;
+            |        break;
+            |      }
+            |    }
+            |    if (!hasCandidate) return;
+            |    for (var p = 0; p < prunePaths.length; p++) {
+            |      var path = prunePaths[p];
+            |      var cur = obj;
+            |      for (var k = 0; k < path.length - 1; k++) {
+            |        cur = cur[path[k]];
+            |        if (!cur || typeof cur !== 'object') { cur = null; break; }
+            |      }
+            |      if (cur) delete cur[path[path.length - 1]];
+            |    }
+            |  }
+            |  var origJsonParse = JSON.parse;
+            |  JSON.parse = function() {
+            |    var parsed = origJsonParse.apply(this, arguments);
+            |    try {
+            |      fastPruneObject(parsed);
+            |    } catch (_e) {}
+            |    return parsed;
+            |  };
+            |  if (window.Response && Response.prototype && typeof Response.prototype.json === 'function') {
+            |    var origRespJson = Response.prototype.json;
+            |    Response.prototype.json = function() {
+            |      return origRespJson.apply(this, arguments).then(function(parsed) {
+            |        try {
+            |          fastPruneObject(parsed);
+            |        } catch (_e) {}
+            |        return parsed;
+            |      });
+            |    };
+            |  }
+            |}
+            """.trimMargin().prependIndent("                  ")
+        } else {
+            ""
+        }
+
+        val quotedCss = PureJson.encode(cssText)
         val allowPopupsJs = (!blockPopups).toString()
 
         return """
@@ -126,46 +258,80 @@ object AsmoShieldInjector {
                   window.__asmoShieldLastReportedCount = 0;
                 }
 
-                var blockedDomains = $blockedDomainsJson;
-                var exceptionDomains = $exceptionDomainsJson;
-                var urlSubstrings = $urlSubstringsJson;
-                var exceptionSubstrings = $exceptionUrlSubstringsJson;
-                var scriptlets = $scriptletsJson;
-
                 window.__asmoShieldConfig = {
-                  blockedDomains: blockedDomains,
-                  exceptionDomains: exceptionDomains,
-                  urlSubstrings: urlSubstrings,
-                  exceptionSubstrings: exceptionSubstrings,
+                  blockedSet: $blockedMapJs,
+                  exceptionSet: $exceptionMapJs,
+                  urlSubstrings: $urlSubstringsJson,
+                  exceptionSubstrings: $exceptionSubstringsJson,
                   allowPopups: $allowPopupsJs
                 };
 
+                function extractHostFast(url) {
+                  var len = url.length;
+                  if (len < 4) return '';
+                  var start = 0;
+                  var schemeIdx = url.indexOf('://');
+                  if (schemeIdx >= 0 && schemeIdx <= 12) {
+                    start = schemeIdx + 3;
+                  } else if (url.charCodeAt(0) === 47 && url.charCodeAt(1) === 47) {
+                    start = 2;
+                  } else {
+                    return '';
+                  }
+                  if (start >= len) return '';
+                  var slashIdx = url.indexOf('/', start);
+                  var qIdx = url.indexOf('?', start);
+                  var hIdx = url.indexOf('#', start);
+                  var end = len;
+                  if (slashIdx !== -1 && slashIdx < end) end = slashIdx;
+                  if (qIdx !== -1 && qIdx < end) end = qIdx;
+                  if (hIdx !== -1 && hIdx < end) end = hIdx;
+                  var atIdx = url.lastIndexOf('@', end - 1);
+                  if (atIdx >= start) start = atIdx + 1;
+                  var colonIdx = url.indexOf(':', start);
+                  if (colonIdx !== -1 && colonIdx < end) end = colonIdx;
+                  if (end <= start) return '';
+                  return url.slice(start, end).toLowerCase();
+                }
+
+                function hostInSet(host, set) {
+                  if (!host || !set) return false;
+                  if (set[host] === 1) return true;
+                  var dot = host.indexOf('.');
+                  var steps = 0;
+                  while (dot !== -1 && steps < 4) {
+                    host = host.slice(dot + 1);
+                    if (!host) break;
+                    if (set[host] === 1) return true;
+                    dot = host.indexOf('.');
+                    steps++;
+                  }
+                  return false;
+                }
+
                 function matchUrl(rawUrl) {
                   if (!rawUrl || typeof rawUrl !== 'string') return false;
-                  var lower = rawUrl.toLowerCase();
                   var cfg = window.__asmoShieldConfig;
                   if (!cfg) return false;
-
-                  for (var e = 0; e < cfg.exceptionSubstrings.length; e++) {
-                    if (lower.indexOf(cfg.exceptionSubstrings[e]) !== -1) return false;
+                  var excSubs = cfg.exceptionSubstrings;
+                  var lower = null;
+                  if (excSubs && excSubs.length > 0) {
+                    lower = rawUrl.toLowerCase();
+                    for (var e = 0; e < excSubs.length; e++) {
+                      if (lower.indexOf(excSubs[e]) !== -1) return false;
+                    }
                   }
-                  var host = '';
-                  try {
-                    host = new URL(rawUrl, location.href).hostname.toLowerCase();
-                  } catch (_e) {}
-
+                  var host = extractHostFast(rawUrl);
                   if (host) {
-                    for (var ed = 0; ed < cfg.exceptionDomains.length; ed++) {
-                      var ex = cfg.exceptionDomains[ed];
-                      if (host === ex || host.endsWith('.' + ex)) return false;
-                    }
-                    for (var bd = 0; bd < cfg.blockedDomains.length; bd++) {
-                      var blk = cfg.blockedDomains[bd];
-                      if (host === blk || host.endsWith('.' + blk)) return true;
-                    }
+                    if (hostInSet(host, cfg.exceptionSet)) return false;
+                    if (hostInSet(host, cfg.blockedSet)) return true;
                   }
-                  for (var u = 0; u < cfg.urlSubstrings.length; u++) {
-                    if (lower.indexOf(cfg.urlSubstrings[u]) !== -1) return true;
+                  var subs = cfg.urlSubstrings;
+                  if (subs && subs.length > 0) {
+                    if (lower === null) lower = rawUrl.toLowerCase();
+                    for (var u = 0; u < subs.length; u++) {
+                      if (lower.indexOf(subs[u]) !== -1) return true;
+                    }
                   }
                   return false;
                 }
@@ -182,7 +348,7 @@ object AsmoShieldInjector {
                     window.fetch = function(input, init) {
                       try {
                         var url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
-                        if (matchUrl(url)) {
+                        if (url && matchUrl(url)) {
                           recordBlock();
                           return Promise.resolve(new Response('', { status: 204, statusText: 'Blocked by Asmo Shield' }));
                         }
@@ -195,7 +361,7 @@ object AsmoShieldInjector {
                     var origOpen = XMLHttpRequest.prototype.open;
                     var origSend = XMLHttpRequest.prototype.send;
                     XMLHttpRequest.prototype.open = function(method, url) {
-                      this.__asmoBlocked = matchUrl(typeof url === 'string' ? url : '');
+                      this.__asmoBlocked = (typeof url === 'string' && url.length > 0) ? matchUrl(url) : false;
                       return origOpen.apply(this, arguments);
                     };
                     XMLHttpRequest.prototype.send = function() {
@@ -215,7 +381,7 @@ object AsmoShieldInjector {
                   if (navigator && typeof navigator.sendBeacon === 'function') {
                     var origBeacon = navigator.sendBeacon.bind(navigator);
                     navigator.sendBeacon = function(url, data) {
-                      if (matchUrl(url)) {
+                      if (typeof url === 'string' && url && matchUrl(url)) {
                         recordBlock();
                         return true;
                       }
@@ -230,44 +396,46 @@ object AsmoShieldInjector {
                       recordBlock();
                       return null;
                     }
-                    if (matchUrl(url)) {
+                    if (typeof url === 'string' && url && matchUrl(url)) {
                       recordBlock();
                       return null;
                     }
                     return origOpenWin ? origOpenWin.apply(this, arguments) : null;
                   };
 
-                  function inspectNode(node) {
-                    if (!node || node.nodeType !== 1) return false;
-                    var tag = node.tagName;
-                    if (tag === 'SCRIPT' || tag === 'IFRAME') {
-                      var src = node.src || (node.getAttribute && node.getAttribute('src')) || '';
-                      if (matchUrl(src)) {
-                        recordBlock();
-                        if (tag === 'SCRIPT') node.type = 'javascript/blocked';
-                        node.removeAttribute('src');
-                        return true;
-                      }
-                    }
-                    return false;
-                  }
-
                   var origAppend = Element.prototype.appendChild;
                   Element.prototype.appendChild = function(child) {
-                    if (inspectNode(child)) return child;
-                    return origAppend.apply(this, arguments);
+                    if (child && (child.tagName === 'SCRIPT' || child.tagName === 'IFRAME')) {
+                      var src = child.src || (child.getAttribute && child.getAttribute('src')) || '';
+                      if (src && matchUrl(src)) {
+                        recordBlock();
+                        if (child.tagName === 'SCRIPT') child.type = 'javascript/blocked';
+                        child.removeAttribute('src');
+                        return child;
+                      }
+                    }
+                    return origAppend.call(this, child);
                   };
+
                   var origInsertBefore = Element.prototype.insertBefore;
                   Element.prototype.insertBefore = function(newNode, refNode) {
-                    if (inspectNode(newNode)) return newNode;
-                    return origInsertBefore.apply(this, arguments);
+                    if (newNode && (newNode.tagName === 'SCRIPT' || newNode.tagName === 'IFRAME')) {
+                      var src = newNode.src || (newNode.getAttribute && newNode.getAttribute('src')) || '';
+                      if (src && matchUrl(src)) {
+                        recordBlock();
+                        if (newNode.tagName === 'SCRIPT') newNode.type = 'javascript/blocked';
+                        newNode.removeAttribute('src');
+                        return newNode;
+                      }
+                    }
+                    return origInsertBefore.call(this, newNode, refNode);
                   };
                 }
 
-                // Execute uBO-compatible scriptlets (json-prune, set-constant, abort-on-property-read)
-                if (!window.__asmoShieldScriptletsApplied) {
+                // uBO-compatible scriptlets (installed cleanly once per document lifecycle)
+                var scriptlets = $scriptletsJson;
+                if (!window.__asmoShieldScriptletsApplied && scriptlets.length > 0) {
                   window.__asmoShieldScriptletsApplied = true;
-                  var pruneProps = [];
 
                   function parseLiteral(valStr) {
                     if (valStr === 'true') return true;
@@ -282,25 +450,9 @@ object AsmoShieldInjector {
                     return valStr;
                   }
 
-                  function deleteDotPath(obj, dotPath) {
-                    if (!obj || typeof obj !== 'object') return;
-                    var parts = dotPath.split('.');
-                    var cur = obj;
-                    for (var i = 0; i < parts.length - 1; i++) {
-                      cur = cur[parts[i]];
-                      if (!cur || typeof cur !== 'object') return;
-                    }
-                    delete cur[parts[parts.length - 1]];
-                  }
-
                   for (var si = 0; si < scriptlets.length; si++) {
                     var scr = scriptlets[si];
-                    if (scr.name === 'json-prune' && scr.args && scr.args.length > 0) {
-                      var tokens = scr.args[0].split(/\s+/);
-                      for (var ti = 0; ti < tokens.length; ti++) {
-                        if (tokens[ti]) pruneProps.push(tokens[ti]);
-                      }
-                    } else if (scr.name === 'set-constant' && scr.args && scr.args.length >= 2) {
+                    if (scr.name === 'set-constant' && scr.args && scr.args.length >= 2) {
                       try {
                         var propName = scr.args[0];
                         var constVal = parseLiteral(scr.args[1]);
@@ -321,36 +473,19 @@ object AsmoShieldInjector {
                     }
                   }
 
-                  if (pruneProps.length > 0 && !window.__asmoJsonPruneInstalled) {
-                    window.__asmoJsonPruneInstalled = true;
-                    var origJsonParse = JSON.parse;
-                    JSON.parse = function() {
-                      var parsed = origJsonParse.apply(this, arguments);
-                      try {
-                        for (var p = 0; p < pruneProps.length; p++) {
-                          deleteDotPath(parsed, pruneProps[p]);
-                        }
-                      } catch (_e) {}
-                      return parsed;
-                    };
-                    if (window.Response && Response.prototype && typeof Response.prototype.json === 'function') {
-                      var origRespJson = Response.prototype.json;
-                      Response.prototype.json = function() {
-                        return origRespJson.apply(this, arguments).then(function(parsed) {
-                          try {
-                            for (var p = 0; p < pruneProps.length; p++) {
-                              deleteDotPath(parsed, pruneProps[p]);
-                            }
-                          } catch (_e) {}
-                          return parsed;
-                        });
-                      };
-                    }
-                  }
+                  $jsonPruneBlockJs
                 }
               } catch (_e) {}
             })();
         """.trimIndent()
+    }
+
+    private fun encodeStringSetObject(domains: Set<String>): String {
+        val map = linkedMapOf<String, Int>()
+        domains.forEach { d ->
+            if (d.isNotBlank()) map[d] = 1
+        }
+        return PureJson.encode(map)
     }
 
     private fun buildDisabledOrPopupOnlyJs(blockPopups: Boolean): String {
@@ -361,13 +496,19 @@ object AsmoShieldInjector {
                 var style = document.getElementById('asmo-shield-css');
                 if (style) style.remove();
                 if (window.__asmoShieldConfig) {
-                  window.__asmoShieldConfig.blockedDomains = [];
+                  window.__asmoShieldConfig.blockedSet = Object.create(null);
                   window.__asmoShieldConfig.urlSubstrings = [];
                   window.__asmoShieldConfig.allowPopups = $allowPopups;
                 } else if (!window.__asmoShieldPopupHookInstalled) {
                   window.__asmoShieldPopupHookInstalled = true;
                   var origOpen = window.open;
-                  window.__asmoShieldConfig = { blockedDomains: [], exceptionDomains: [], urlSubstrings: [], exceptionSubstrings: [], allowPopups: $allowPopups };
+                  window.__asmoShieldConfig = {
+                    blockedSet: {},
+                    exceptionSet: {},
+                    urlSubstrings: [],
+                    exceptionSubstrings: [],
+                    allowPopups: $allowPopups
+                  };
                   window.open = function() {
                     if (window.__asmoShieldConfig && !window.__asmoShieldConfig.allowPopups) return null;
                     return origOpen ? origOpen.apply(this, arguments) : null;
@@ -387,6 +528,8 @@ object AsmoShieldInjector {
           return total + ':' + delta;
         })();
     """.trimIndent()
+
+    private val WHITESPACE_REGEX = Regex("\\s+")
 
     private val STRICT_TRACKER_DOMAINS = setOf(
         "google-analytics.com",

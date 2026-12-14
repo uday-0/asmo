@@ -163,14 +163,23 @@ class MainActivity : FragmentActivity() {
                     onOpenNewForegroundTab = { url -> viewModel.tabManager.openUrlInNewForegroundTab(url) },
                     onOpenBackgroundTab = { url ->
                         viewModel.tabManager.openUrlInBackgroundTab(url)
-                        Toast.makeText(this@MainActivity, "Opened in background tab", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@MainActivity, "Opened in background", Toast.LENGTH_SHORT).show()
                     },
-                    onCopyUrl = ::copyTextToClipboard,
+                    onOpenSecretTab = { url -> viewModel.tabManager.openUrlInSecretTab(url) },
+                    onOpenInProfileTab = { profileId, url ->
+                        val name = workspaceState.profiles.firstOrNull { it.id == profileId }?.name ?: "profile"
+                        viewModel.tabManager.openUrlInProfileTab(profileId, url)
+                        Toast.makeText(this@MainActivity, "Opened in $name", Toast.LENGTH_SHORT).show()
+                    },
+                    onCopyText = ::copyTextWithFeedback,
                     onDownloadUrl = { url ->
                         val record = viewModel.tabManager.enqueueDownload(url)
                         val msg = if (record != null) "Downloading ${record.fileName}" else "Unable to start download"
                         Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                     },
+                    onAddHomeShortcut = viewModel.tabManager::addHomeShortcut,
+                    onRemoveHomeShortcut = viewModel.tabManager::removeHomeShortcut,
+                    onRestoreDefaultHomeShortcuts = viewModel.tabManager::restoreDefaultHomeShortcuts,
                     onSelectTab = viewModel.tabManager::switchTab,
                     onCloseTab = viewModel.tabManager::closeTab,
                     onCloseAllTabs = viewModel.tabManager::closeAllTabsInCurrentSpace,
@@ -322,11 +331,11 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun copyTextToClipboard(text: String) {
+    private fun copyTextWithFeedback(label: String, text: String) {
         if (text.isBlank()) return
         val clipboard = getSystemService(ClipboardManager::class.java)
-        clipboard?.setPrimaryClip(ClipData.newPlainText("Asmo URL", text))
-        Toast.makeText(this, "Link copied", Toast.LENGTH_SHORT).show()
+        clipboard?.setPrimaryClip(ClipData.newPlainText("Asmo", text))
+        Toast.makeText(this, label, Toast.LENGTH_SHORT).show()
     }
 
     private fun sharePage(url: String, title: String) {

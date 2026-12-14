@@ -18,6 +18,7 @@ data class BrowserTab(
     val previewBitmap: Bitmap? = null,
     val isPrivate: Boolean = false,
     val isHomeScreen: Boolean = true,
+    val isAtTop: Boolean = true,
     val scrollDirection: WebScrollDirection = WebScrollDirection.NONE,
     val scrollEventSeq: Int = 0,
     val blockedAdsCount: Int = 0,
@@ -34,6 +35,7 @@ data class BrowserWorkspaceState(
     val activePrivateTabId: String? = null,
     val isSecretLocked: Boolean = false,
     val preferences: BrowserPreferencesState = BrowserPreferencesState(),
+    val homeShortcuts: List<HomeShortcut> = HomeShortcutDefaults.LIST,
     val shieldState: ShieldState = ShieldState(),
 ) {
     val activeProfile: BrowserProfile

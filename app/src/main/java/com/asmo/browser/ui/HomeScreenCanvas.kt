@@ -1,34 +1,78 @@
 package com.asmo.browser.ui
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.asmo.browser.engine.BrowserProfile
 import com.asmo.browser.engine.HomeGradientPreset
+import com.asmo.browser.engine.HomeShortcut
+import com.asmo.browser.engine.HomeShortcutDefaults
+import com.asmo.browser.engine.UrlResolver
 import com.asmo.browser.ui.components.AsmoIcons
 import com.asmo.browser.ui.components.ProfileBadgeIcon
 import com.asmo.browser.ui.theme.GeistFontFamily
 import com.asmo.browser.ui.theme.LocalLucentPalette
+import com.asmo.browser.ui.theme.LocalLucentVisualConfig
+import com.asmo.browser.ui.theme.LucentCapsule
+import com.asmo.browser.ui.theme.LucentCircleButton
+import com.asmo.browser.ui.theme.LucentDialogSurface
+import com.asmo.browser.ui.theme.LucentMotion
+import com.asmo.browser.ui.theme.LucentSurface
+import com.asmo.browser.ui.theme.rememberLucentHapticTrigger
 
 data class HomeGradientSpec(
     val baseColors: List<Color>,
@@ -138,14 +182,20 @@ fun homeGradientSpecFor(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreenCanvas(
     isPrivateMode: Boolean,
     activeProfile: BrowserProfile,
     gradientPreset: HomeGradientPreset = HomeGradientPreset.LUMINOUS_PASTEL,
+    shortcuts: List<HomeShortcut> = HomeShortcutDefaults.LIST,
+    showInteractiveControls: Boolean = false,
+    onOpenShortcut: (String) -> Unit = {},
+    onOpenEditShortcuts: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLucentPalette.current
+    val haptics = rememberLucentHapticTrigger()
     val spec = homeGradientSpecFor(
         preset = gradientPreset,
         isPrivateMode = isPrivateMode,
@@ -155,12 +205,12 @@ fun HomeScreenCanvas(
     val wordmarkColor = if (palette.isDark) {
         Color.White.copy(alpha = 0.94f)
     } else {
-        Color(0xFF131824).copy(alpha = 0.84f)
+        Color(0xFF131824).copy(alpha = 0.86f)
     }
     val subtitleColor = if (palette.isDark) {
-        Color.White.copy(alpha = 0.78f)
+        Color.White.copy(alpha = 0.80f)
     } else {
-        Color(0xFF151924).copy(alpha = 0.68f)
+        Color(0xFF151924).copy(alpha = 0.72f)
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -198,62 +248,473 @@ fun HomeScreenCanvas(
             )
         }
 
+        if (showInteractiveControls) {
+            LucentCircleButton(
+                onClick = {
+                    haptics(HapticFeedbackType.TextHandleMove)
+                    onOpenEditShortcuts()
+                },
+                size = 42.dp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 12.dp, end = 16.dp),
+            ) {
+                Icon(
+                    imageVector = AsmoIcons.Pencil,
+                    contentDescription = "Edit shortcuts",
+                    tint = palette.primaryText,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
+        // Ergonomic one-hand lower-middle thumb zone (airy open gradient sky above!)
         Column(
             modifier = Modifier
-                .align(Alignment.Center)
-                .statusBarsPadding()
-                .padding(bottom = 72.dp),
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, bottom = 104.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            Text(
-                text = "asmo",
-                fontFamily = GeistFontFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 38.sp,
-                letterSpacing = (-1.2).sp,
-                color = wordmarkColor,
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "asmo",
+                    fontFamily = GeistFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 36.sp,
+                    letterSpacing = (-1.1).sp,
+                    color = wordmarkColor,
+                )
 
-            Row(
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(
+                            if (palette.isDark) Color.White.copy(alpha = 0.16f)
+                            else Color.White.copy(alpha = 0.50f),
+                        )
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    if (isPrivateMode) {
+                        Icon(
+                            imageVector = AsmoIcons.PrivateMask,
+                            contentDescription = null,
+                            tint = subtitleColor,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "Secret Mode",
+                            fontFamily = GeistFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.5.sp,
+                            color = subtitleColor,
+                        )
+                    } else {
+                        ProfileBadgeIcon(
+                            iconKey = activeProfile.iconKey,
+                            accentTint = activeProfile.accentTint,
+                            badgeSize = 18.dp,
+                            iconSize = 11.dp,
+                        )
+                        Text(
+                            text = activeProfile.name,
+                            fontFamily = GeistFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.5.sp,
+                            color = subtitleColor,
+                        )
+                    }
+                }
+            }
+
+            if (showInteractiveControls && shortcuts.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    maxItemsInEachRow = 4,
+                ) {
+                    shortcuts.forEach { shortcut ->
+                        HomeShortcutTile(
+                            shortcut = shortcut,
+                            isPrivateMode = isPrivateMode,
+                            onTap = {
+                                haptics(HapticFeedbackType.TextHandleMove)
+                                onOpenShortcut(shortcut.url)
+                            },
+                            onLongPress = {
+                                haptics(HapticFeedbackType.LongPress)
+                                onOpenEditShortcuts()
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HomeShortcutTile(
+    shortcut: HomeShortcut,
+    isPrivateMode: Boolean,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    val palette = LocalLucentPalette.current
+    val visualConfig = LocalLucentVisualConfig.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.92f else 1f,
+        animationSpec = LucentMotion.bubblySpring(visualConfig.motionStyle),
+        label = "shortcutTileScale",
+    )
+
+    Column(
+        modifier = Modifier
+            .width(72.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onTap,
+                onLongClick = onLongPress,
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        LucentSurface(
+            modifier = Modifier.size(60.dp),
+            shape = RoundedCornerShape(20.dp),
+            cornerRadiusDp = 20.dp,
+            isCapsule = false,
+            elevated = true,
+            blurRadius = 22.dp,
+            elevation = 8.dp,
+        ) {
+            Box(
                 modifier = Modifier
+                    .size(34.dp)
                     .clip(CircleShape)
                     .background(
-                        if (palette.isDark) Color.White.copy(alpha = 0.16f)
-                        else Color.White.copy(alpha = 0.48f),
-                    )
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        if (isPrivateMode) {
+                            palette.privateAccent.copy(alpha = 0.24f)
+                        } else {
+                            palette.monochromeNeutralBadgeFill
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
             ) {
-                if (isPrivateMode) {
-                    Icon(
-                        imageVector = AsmoIcons.PrivateMask,
-                        contentDescription = null,
-                        tint = subtitleColor,
-                        modifier = Modifier.size(14.dp),
-                    )
+                Text(
+                    text = shortcut.monogram,
+                    fontFamily = GeistFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = if (isPrivateMode) palette.privateAccent else palette.primaryText,
+                )
+            }
+        }
+
+        Text(
+            text = shortcut.title,
+            fontFamily = GeistFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 12.sp,
+            color = palette.primaryText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+fun HomeShortcutsEditSheet(
+    shortcuts: List<HomeShortcut>,
+    onAddShortcut: (title: String, rawUrl: String) -> Boolean,
+    onRemoveShortcut: (String) -> Unit,
+    onRestoreDefaults: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalLucentPalette.current
+    val haptics = rememberLucentHapticTrigger()
+    var titleInput by remember { mutableStateOf("") }
+    var urlInput by remember { mutableStateOf("") }
+
+    fun submitAdd() {
+        val cleanUrl = urlInput.trim()
+        if (cleanUrl.isNotEmpty() && onAddShortcut(titleInput.trim(), cleanUrl)) {
+            haptics(HapticFeedbackType.TextHandleMove)
+            titleInput = ""
+            urlInput = ""
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(palette.popoverScrim)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            )
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        LucentDialogSurface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 440.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        text = "Secret Mode",
+                        text = "Home Shortcuts",
                         fontFamily = GeistFontFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 12.5.sp,
-                        color = subtitleColor,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 17.sp,
+                        color = palette.primaryText,
+                        modifier = Modifier.weight(1f),
                     )
+                    LucentCapsule(
+                        onClick = {
+                            haptics(HapticFeedbackType.TextHandleMove)
+                            onRestoreDefaults()
+                        },
+                        modifier = Modifier.height(34.dp),
+                    ) {
+                        Text(
+                            text = "Restore Defaults",
+                            fontFamily = GeistFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            color = palette.primaryText,
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(palette.subtleControlFill)
+                            .clickable(onClick = onDismiss),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = AsmoIcons.Close,
+                            contentDescription = "Close",
+                            tint = palette.primaryText,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+
+                if (shortcuts.isNotEmpty()) {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height((shortcuts.size.coerceAtMost(3) * 56).dp),
+                    ) {
+                        items(items = shortcuts, key = { it.id }) { item ->
+                            val domain = remember(item.url) { UrlResolver.extractDisplayDomain(item.url) }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(palette.subtleControlFill)
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(palette.monochromeNeutralBadgeFill),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = item.monogram,
+                                        fontFamily = GeistFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = palette.primaryText,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.title,
+                                        fontFamily = GeistFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp,
+                                        color = palette.primaryText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = domain,
+                                        fontFamily = GeistFontFamily,
+                                        fontSize = 11.5.sp,
+                                        color = palette.secondaryText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            haptics(HapticFeedbackType.TextHandleMove)
+                                            onRemoveShortcut(item.id)
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = AsmoIcons.Close,
+                                        contentDescription = "Remove ${item.title}",
+                                        tint = palette.secondaryText,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 } else {
-                    ProfileBadgeIcon(
-                        iconKey = activeProfile.iconKey,
-                        accentTint = activeProfile.accentTint,
-                        badgeSize = 18.dp,
-                        iconSize = 11.dp,
-                    )
                     Text(
-                        text = activeProfile.name,
+                        text = "No shortcuts pinned yet. Add a website below or restore defaults.",
                         fontFamily = GeistFontFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 12.5.sp,
-                        color = subtitleColor,
+                        fontSize = 13.sp,
+                        color = palette.secondaryText,
                     )
+                }
+
+                // Add Shortcut inputs in bottom thumb zone
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CircleShape)
+                            .background(palette.subtleControlFill)
+                            .border(0.75.dp, palette.hairlineBorder(false), CircleShape)
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (titleInput.isEmpty()) {
+                            Text(
+                                text = "Title (optional, e.g. Reddit)",
+                                fontFamily = GeistFontFamily,
+                                fontSize = 14.sp,
+                                color = palette.secondaryText.copy(alpha = 0.72f),
+                            )
+                        }
+                        BasicTextField(
+                            value = titleInput,
+                            onValueChange = { titleInput = it.take(24) },
+                            singleLine = true,
+                            maxLines = 1,
+                            textStyle = TextStyle(
+                                fontFamily = GeistFontFamily,
+                                fontSize = 14.sp,
+                                color = palette.primaryText,
+                            ),
+                            cursorBrush = SolidColor(palette.accent),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .background(palette.subtleControlFill)
+                                .border(0.75.dp, palette.hairlineBorder(false), CircleShape)
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (urlInput.isEmpty()) {
+                                Text(
+                                    text = "URL or domain (e.g. reddit.com)",
+                                    fontFamily = GeistFontFamily,
+                                    fontSize = 14.sp,
+                                    color = palette.secondaryText.copy(alpha = 0.72f),
+                                )
+                            }
+                            BasicTextField(
+                                value = urlInput,
+                                onValueChange = { urlInput = it },
+                                singleLine = true,
+                                maxLines = 1,
+                                textStyle = TextStyle(
+                                    fontFamily = GeistFontFamily,
+                                    fontSize = 14.sp,
+                                    color = palette.primaryText,
+                                ),
+                                cursorBrush = SolidColor(palette.accent),
+                                keyboardOptions = KeyboardOptions(
+                                    imeAction = ImeAction.Done,
+                                    keyboardType = KeyboardType.Uri,
+                                ),
+                                keyboardActions = KeyboardActions(onDone = { submitAdd() }),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+
+                        LucentCapsule(
+                            onClick = { submitAdd() },
+                            enabled = urlInput.isNotBlank(),
+                            fillColorOverride = if (urlInput.isNotBlank()) palette.accent else palette.subtleControlFill,
+                            borderColorOverride = Color.Transparent,
+                            modifier = Modifier.height(42.dp),
+                        ) {
+                            Text(
+                                text = "Add",
+                                fontFamily = GeistFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                color = if (urlInput.isNotBlank()) palette.onAccent else palette.secondaryText,
+                                modifier = Modifier.padding(horizontal = 18.dp),
+                            )
+                        }
+                    }
                 }
             }
         }

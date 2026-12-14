@@ -8,8 +8,8 @@ object VideoAssistantJsBridge {
               var br = {
                 aspectFill: false,
                 assistantFullscreen: false,
+                hudExpanded: false,
                 activeVideo: null,
-                lastTimeUpdateMs: 0,
                 cachedSnapshot: { hasVideo: false },
                 findActiveVideo: function() {
                   var cur = br.activeVideo;
@@ -103,10 +103,8 @@ object VideoAssistantJsBridge {
               var onMediaEvt = function(ev) {
                 var target = ev && ev.target;
                 if (!target || target.tagName !== 'VIDEO') return;
-                if (ev.type === 'timeupdate') {
-                  var now = Date.now();
-                  if (!br.assistantFullscreen && (now - br.lastTimeUpdateMs) < 1000) return;
-                  br.lastTimeUpdateMs = now;
+                if (ev.type === 'timeupdate' && !br.assistantFullscreen && !br.hudExpanded) {
+                  return;
                 }
                 br.activeVideo = target;
                 br.refreshSnapshot(target);
@@ -125,6 +123,23 @@ object VideoAssistantJsBridge {
         })();
     """.trimIndent()
 
+    val READ_VIDEO_STATE_ONLY_JS = """
+        (function() {
+          try {
+            var br = window.__asmoVideoBridge;
+            if (!br) return '';
+            var snap = (br.assistantFullscreen || br.hudExpanded) ? br.refreshSnapshot(null) : br.cachedSnapshot;
+            return JSON.stringify(snap || { hasVideo: false });
+          } catch (_e) {
+            return '';
+          }
+        })();
+    """.trimIndent()
+
+    fun buildSetHudExpandedCall(expanded: Boolean): String = """
+        (function(){ try { if (window.__asmoVideoBridge) window.__asmoVideoBridge.hudExpanded = $expanded; } catch(_e){} })();
+    """.trimIndent()
+
     val INSTALL_AND_READ_VIDEO_STATE_JS = """
         (function() {
           try {
@@ -133,7 +148,7 @@ object VideoAssistantJsBridge {
             }
             var br = window.__asmoVideoBridge;
             if (!br) return '';
-            var snap = br.assistantFullscreen ? br.refreshSnapshot(null) : br.cachedSnapshot;
+            var snap = (br.assistantFullscreen || br.hudExpanded) ? br.refreshSnapshot(null) : br.cachedSnapshot;
             return JSON.stringify(snap || { hasVideo: false });
           } catch (_e) {
             return '';

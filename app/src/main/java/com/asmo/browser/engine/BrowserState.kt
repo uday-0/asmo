@@ -25,6 +25,7 @@ data class BrowserState(
     val isDesktopMode: Boolean = false,
     val pageScalePercent: Int = AppConfig.DEFAULT_PAGE_SCALE_PERCENT,
     val isHomeScreen: Boolean = true,
+    val isAtTop: Boolean = true,
     val scrollDirection: WebScrollDirection = WebScrollDirection.NONE,
     val scrollEventSeq: Int = 0,
     val blockedAdsCount: Int = 0,

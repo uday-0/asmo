@@ -74,7 +74,8 @@ class BrowserPreferencesAndScaleTest {
             intensityPercent = 70,
             brightnessPercent = 90,
         )
-        assertTrue(disabledJs.contains("if (!false)"))
+        assertTrue(disabledJs.contains("st.remove()"))
+        assertFalse(disabledJs.contains("createElement"))
         assertFalse(disabledJs.contains("invert("))
         assertFalse(disabledJs.contains("hue-rotate("))
 

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.PixelCopy
 import android.view.SurfaceView
 import android.view.View
@@ -94,6 +95,10 @@ class BrowserController(
     private var allowedHttpHosts: Set<String> = emptySet()
     private var lastUpgradedOriginalHttpUrl: String? = null
     private var isPollScheduled = false
+    private var hasInjectedDarkModeCss = false
+    private var lastPageScaleSent: Pair<Int, Int> = 100 to 100
+    private var lastJsPolicyEnabled = true
+    private var lastBlockedPollMs = 0L
 
     private val _videoState = MutableStateFlow(WebVideoState())
     val videoState: StateFlow<WebVideoState> = _videoState.asStateFlow()
@@ -122,9 +127,9 @@ class BrowserController(
             }
             pollPrivacyAndVideoTick(view)
             val intervalMs = if (_videoState.value.isFullscreen && _videoState.value.isPlaying) {
-                400L
+                450L
             } else {
-                1000L
+                1800L
             }
             isPollScheduled = true
             mainHandler.postDelayed(this, intervalMs)
@@ -156,9 +161,19 @@ class BrowserController(
                     }
                 }
             }
+            asmoView.onPageAtTopChanged = { atTop ->
+                if (!isDestroyed && wpeView === view && !_state.value.isHomeScreen) {
+                    _state.update { current -> current.copy(isAtTop = atTop) }
+                }
+            }
+            asmoView.onLongPressWindowReached = {
+                if (!isDestroyed && wpeView === view && !_state.value.isHomeScreen) {
+                    checkLongPressContextNow(view)
+                }
+            }
             asmoView.onScrollIdle = {
                 if (!isDestroyed && wpeView === view && !_state.value.isHomeScreen) {
-                    pollBlockedAdsCount(view)
+                    pollBlockedAdsCountIfDue(view)
                     onPageVisualReady?.invoke()
                 }
             }
@@ -169,6 +184,9 @@ class BrowserController(
                 override fun onPageStarted(view: WPEView, url: String) {
                     if (isDestroyed || wpeView !== view || _state.value.isHomeScreen) return
                     val activeUrl = resolveActiveUrl(view, url)
+                    hasInjectedDarkModeCss = false
+                    lastPageScaleSent = 100 to 100
+                    lastJsPolicyEnabled = true
                     _state.update { current ->
                         current.copy(
                             currentUrl = activeUrl ?: current.currentUrl,
@@ -176,23 +194,29 @@ class BrowserController(
                             progress = view.progress.coerceIn(0, 100),
                             canGoBack = true,
                             canGoForward = if (hasEngineNavigationState) view.canGoForward() else false,
+                            isAtTop = true,
                             scrollDirection = WebScrollDirection.UP,
                             scrollEventSeq = current.scrollEventSeq + 1,
                             blockedAdsCount = 0,
                             loadError = null,
                         )
                     }
-                    applyShieldRules(view, activeUrl)
                 }
 
                 override fun onPageFinished(view: WPEView, url: String) {
                     if (isDestroyed || wpeView !== view || _state.value.isHomeScreen) return
                     (view as? AsmoWebView)?.onPageFinished()
                     val activeUrl = resolveActiveUrl(view, url) ?: _state.value.currentUrl
-                    applyVisualAndLayoutPolicies(view)
                     applyShieldRules(view, activeUrl)
-                    safeEvalJs(view, WebPageJsScripts.INSTALL_LONG_PRESS_LISTENER_JS)
-                    safeEvalJs(view, VideoAssistantJsBridge.INSTALL_VIDEO_EVENTS_JS)
+                    applyVisualAndLayoutPolicies(view)
+                    val auxBootstrap = buildString {
+                        append(WebPageJsScripts.INSTALL_LONG_PRESS_LISTENER_JS)
+                        if (runtimePolicy.videoAssistantEnabled) {
+                            append('\n')
+                            append(VideoAssistantJsBridge.INSTALL_VIDEO_EVENTS_JS)
+                        }
+                    }
+                    safeEvalJs(view, auxBootstrap)
                     schedulePrivacyAndVideoPolling()
                     _state.update { current ->
                         current.copy(
@@ -215,8 +239,16 @@ class BrowserController(
                                 view.isAttachedToWindow &&
                                 !_state.value.isHomeScreen
                             ) {
-                                applyVisualAndLayoutPolicies(view)
-                                applyShieldRules(view, _state.value.currentUrl)
+                                if (runtimePolicy.viewportMode == BottomBarViewportMode.SMART_FLOATING) {
+                                    safeEvalJs(
+                                        view,
+                                        WebPageJsScripts.buildSmartFooterLiftCall(
+                                            barLiftCssPx = runtimePolicy.footerLiftCssPx,
+                                            scrollPaddingCssPx = runtimePolicy.footerScrollPadCssPx,
+                                        ),
+                                    )
+                                }
+                                pollBlockedAdsCountIfDue(view, force = true)
                                 onPageVisualReady?.invoke()
                             }
                         },
@@ -370,6 +402,8 @@ class BrowserController(
         onVideoStateChanged?.invoke(_videoState.value)
         (view as? AsmoWebView)?.let {
             it.onScrollDirectionChanged = null
+            it.onPageAtTopChanged = null
+            it.onLongPressWindowReached = null
             it.onScrollIdle = null
         }
         if (wpeView === view) {
@@ -467,6 +501,11 @@ class BrowserController(
         if (enable) {
             schedulePrivacyAndVideoPolling()
         }
+    }
+
+    fun setVideoHudExpanded(expanded: Boolean) {
+        val view = wpeView ?: return
+        safeEvalJs(view, VideoAssistantJsBridge.buildSetHudExpandedCall(expanded))
     }
 
     fun updateFooterLift(barLiftCssPx: Int, scrollPadCssPx: Int) {
@@ -784,6 +823,8 @@ class BrowserController(
         onVideoStateChanged = null
         (wpeView as? AsmoWebView)?.let {
             it.onScrollDirectionChanged = null
+            it.onPageAtTopChanged = null
+            it.onLongPressWindowReached = null
             it.onScrollIdle = null
         }
         runCatching { wpeView?.destroy() }
@@ -795,18 +836,29 @@ class BrowserController(
     }
 
     private fun applyCurrentPageScale(view: WPEView) {
+        val targetPair = _state.value.pageScalePercent to runtimePolicy.pageTextSizePercent
+        if (targetPair.first == AppConfig.DEFAULT_PAGE_SCALE_PERCENT &&
+            targetPair.second == AppConfig.DEFAULT_TEXT_SIZE_PERCENT &&
+            lastPageScaleSent == (100 to 100)
+        ) {
+            return
+        }
+        lastPageScaleSent = targetPair
         safeEvalJs(
             view,
             WebPageJsScripts.buildPageScaleCall(
-                scalePercent = _state.value.pageScalePercent,
-                textSizePercent = runtimePolicy.pageTextSizePercent,
+                scalePercent = targetPair.first,
+                textSizePercent = targetPair.second,
             ),
         )
     }
 
     private fun applyVisualAndLayoutPolicies(view: WPEView) {
         applyCurrentPageScale(view)
-        safeEvalJs(view, WebPageJsScripts.buildJavaScriptRuntimePolicyCall(runtimePolicy.enableJavaScript))
+        if (!runtimePolicy.enableJavaScript || !lastJsPolicyEnabled) {
+            lastJsPolicyEnabled = runtimePolicy.enableJavaScript
+            safeEvalJs(view, WebPageJsScripts.buildJavaScriptRuntimePolicyCall(runtimePolicy.enableJavaScript))
+        }
         safeEvalJs(
             view,
             WebPageJsScripts.buildPrivacySignalsCall(
@@ -816,15 +868,18 @@ class BrowserController(
                 strictAntiTracking = runtimePolicy.smartAntiTrackingMode == SmartAntiTrackingMode.STRICT,
             ),
         )
-        safeEvalJs(
-            view,
-            WebPageJsScripts.buildWebsiteDarkModeCall(
-                forceDarkEnabled = runtimePolicy.darkModeForWebsites,
-                respectSiteDarkTheme = runtimePolicy.useWebsiteDarkTheme,
-                intensityPercent = runtimePolicy.webDarkIntensityPercent,
-                brightnessPercent = runtimePolicy.webDarkBrightnessPercent,
-            ),
-        )
+        if (runtimePolicy.darkModeForWebsites || hasInjectedDarkModeCss) {
+            hasInjectedDarkModeCss = runtimePolicy.darkModeForWebsites
+            safeEvalJs(
+                view,
+                WebPageJsScripts.buildWebsiteDarkModeCall(
+                    forceDarkEnabled = runtimePolicy.darkModeForWebsites,
+                    respectSiteDarkTheme = runtimePolicy.useWebsiteDarkTheme,
+                    intensityPercent = runtimePolicy.webDarkIntensityPercent,
+                    brightnessPercent = runtimePolicy.webDarkBrightnessPercent,
+                ),
+            )
+        }
         val liftScript = if (runtimePolicy.viewportMode == BottomBarViewportMode.SMART_FLOATING) {
             WebPageJsScripts.buildSmartFooterLiftCall(
                 barLiftCssPx = runtimePolicy.footerLiftCssPx,
@@ -850,13 +905,19 @@ class BrowserController(
             strictAntiTracking = runtimePolicy.smartAntiTrackingMode == SmartAntiTrackingMode.STRICT,
         )
         safeEvalJs(view, script)
-        pollBlockedAdsCount(view)
     }
 
     private fun schedulePrivacyAndVideoPolling() {
         if (isDestroyed || isPollScheduled) return
         isPollScheduled = true
-        mainHandler.postDelayed(privacyAndVideoPollRunnable, 450L)
+        mainHandler.postDelayed(privacyAndVideoPollRunnable, 1200L)
+    }
+
+    private fun checkLongPressContextNow(view: WPEView) {
+        safeEvalJs(view, WebPageJsScripts.READ_LONG_PRESS_CONTEXT_CALL) { raw ->
+            val parsed = WebPageJsScripts.parseLongPressPayload(raw) ?: return@safeEvalJs
+            onContextMenuRequested?.invoke(parsed)
+        }
     }
 
     private fun pollPrivacyAndVideoTick(view: WPEView) {
@@ -882,7 +943,7 @@ class BrowserController(
             }
         }
         if (runtimePolicy.videoAssistantEnabled) {
-            safeEvalJs(view, VideoAssistantJsBridge.INSTALL_AND_READ_VIDEO_STATE_JS) { raw ->
+            safeEvalJs(view, VideoAssistantJsBridge.READ_VIDEO_STATE_ONLY_JS) { raw ->
                 val parsed = VideoAssistantStateParser.parseFromJsResult(raw) ?: return@safeEvalJs
                 if (_videoState.value != parsed) {
                     _videoState.value = parsed
@@ -890,41 +951,22 @@ class BrowserController(
                 }
             }
         }
-        safeEvalJs(view, WebPageJsScripts.READ_LONG_PRESS_CONTEXT_CALL) { raw ->
-            val clean = raw?.trim()?.let { str ->
-                if (str.startsWith("\"") && str.endsWith("\"")) {
-                    runCatching { JSONObject("{\"v\":$str}").getString("v") }.getOrNull()
-                } else {
-                    str
-                }
-            } ?: return@safeEvalJs
-            if (!clean.startsWith("{")) return@safeEvalJs
-            runCatching {
-                val obj = JSONObject(clean)
-                val linkUrl = obj.optString("linkUrl", "").trim().ifBlank { null }
-                val imageUrl = obj.optString("imageUrl", "").trim().ifBlank { null }
-                val text = obj.optString("linkText", "").trim().ifBlank { obj.optString("text", "").trim() }
-                if (linkUrl != null || imageUrl != null) {
-                    onContextMenuRequested?.invoke(
-                        PendingWebContextMenu(
-                            linkUrl = linkUrl,
-                            imageUrl = imageUrl,
-                            text = text,
-                        ),
-                    )
-                }
-            }
-        }
+        pollBlockedAdsCountIfDue(view)
     }
 
-    private fun pollBlockedAdsCount(view: WPEView) {
+    private fun pollBlockedAdsCountIfDue(view: WPEView, force: Boolean = false) {
+        val now = SystemClock.uptimeMillis()
+        if (!force && (now - lastBlockedPollMs) < 2000L) return
+        lastBlockedPollMs = now
         safeEvalJs(view, AsmoShieldInjector.READ_BLOCKED_DELTA_JS) { raw ->
             val cleaned = raw?.trim()?.trim('"') ?: return@safeEvalJs
             val parts = cleaned.split(':')
             if (parts.size != 2) return@safeEvalJs
             val total = parts[0].toIntOrNull() ?: return@safeEvalJs
             val delta = parts[1].toLongOrNull() ?: 0L
-            _state.update { it.copy(blockedAdsCount = total) }
+            if (_state.value.blockedAdsCount != total) {
+                _state.update { it.copy(blockedAdsCount = total) }
+            }
             if (delta > 0L) {
                 onShieldBlockedDelta?.invoke(delta)
             }

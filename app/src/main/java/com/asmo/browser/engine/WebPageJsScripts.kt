@@ -217,31 +217,25 @@ object WebPageJsScripts {
 
         val semanticForceCss = PureJson.encode(
             "html, body { color-scheme: dark !important; background-color: ${darkPalette.pageBgHex} !important; color: ${darkPalette.primaryTextHex} !important; } " +
-                "header, main, nav, section, article, aside, footer, form, table, thead, tbody, tfoot, tr, th, td, ul, ol, li, dl, dd, dt, fieldset, dialog, blockquote, " +
-                "[role='main'], [role='navigation'], [role='dialog'], [role='region'], " +
-                "body > div:not([style*='background-image']), main div:not([style*='background-image']), section div:not([style*='background-image']), article div:not([style*='background-image']) { " +
+                "header, main, nav, section, article, aside, footer, form, table, th, td, dialog, blockquote, " +
+                "[role='main'], [role='navigation'], [role='dialog'] { " +
                 "background-color: ${darkPalette.cardBgHex} !important; color: ${darkPalette.primaryTextHex} !important; border-color: ${darkPalette.borderRgba} !important; } " +
-                "p, span:not([style*='background-image']), h1, h2, h3, h4, h5, h6, strong, b, em, i, small, label, caption { color: ${darkPalette.primaryTextHex} !important; } " +
-                "a, a span { color: ${darkPalette.linkHex} !important; } " +
-                "input, textarea, select, button, [role='button'] { background-color: ${darkPalette.inputBgHex} !important; color: ${darkPalette.primaryTextHex} !important; border-color: ${darkPalette.borderRgba} !important; } " +
+                "p, h1, h2, h3, h4, h5, h6, li, dt, dd, label, caption { color: ${darkPalette.primaryTextHex} !important; } " +
+                "a { color: ${darkPalette.linkHex} !important; } " +
+                "input, textarea, select, button { background-color: ${darkPalette.inputBgHex} !important; color: ${darkPalette.primaryTextHex} !important; border-color: ${darkPalette.borderRgba} !important; } " +
                 "img, picture, video, canvas, svg, [role='img'], [style*='background-image'] { background-color: transparent !important; } " +
                 mediaDimCss,
         )
 
-        val nativeDarkCss = PureJson.encode(
-            "html { color-scheme: dark !important; }" +
-                if (clampedBrightness < 100) " body { filter: brightness($brightnessFloat) !important; }" else "",
-        )
+        if (!forceDarkEnabled) {
+            return "(function(){ try { var st = document.getElementById('asmo-dark-mode-style'); if (st) st.remove(); } catch(_e){} })();"
+        }
 
         return """
             (function() {
               try {
                 var styleId = 'asmo-dark-mode-style';
                 var existing = document.getElementById(styleId);
-                if (!$forceStr && !$respectStr) {
-                  if (existing) existing.remove();
-                  return;
-                }
 
                 function parseLuminance(rgbStr) {
                   if (!rgbStr || rgbStr === 'transparent' || rgbStr === 'rgba(0, 0, 0, 0)') return null;
@@ -269,13 +263,8 @@ object WebPageJsScripts {
                   }
                 }
 
-                if (!$forceStr) {
-                  if (!existing) {
-                    existing = document.createElement('style');
-                    existing.id = styleId;
-                    (document.head || document.documentElement).appendChild(existing);
-                  }
-                  existing.textContent = 'html { color-scheme: dark; }';
+                if (alreadyDark) {
+                  if (existing) existing.remove();
                   return;
                 }
 
@@ -285,7 +274,10 @@ object WebPageJsScripts {
                   (document.head || document.documentElement).appendChild(existing);
                 }
 
-                existing.textContent = alreadyDark ? $nativeDarkCss : $semanticForceCss;
+                var css = $semanticForceCss;
+                if (existing.textContent !== css) {
+                  existing.textContent = css;
+                }
               } catch (_e) {}
             })();
         """.trimIndent()
@@ -437,7 +429,7 @@ object WebPageJsScripts {
             var touch = ev.touches[0];
             startX = touch.clientX;
             startY = touch.clientY;
-            var target = ev.target;
+            var target = (ev.composedPath && ev.composedPath().length > 0) ? ev.composedPath()[0] : ev.target;
             timerId = setTimeout(function() {
               timerId = 0;
               try {
@@ -445,16 +437,28 @@ object WebPageJsScripts {
                 var imgUrl = '';
                 var linkUrl = '';
                 var linkText = '';
-                while (cur && cur !== document.body) {
-                  if (!imgUrl && cur.tagName === 'IMG') {
-                    imgUrl = cur.currentSrc || cur.src || '';
+                var steps = 0;
+                while (cur && steps < 28) {
+                  steps++;
+                  if (cur.nodeType === 1) {
+                    if (!imgUrl && cur.tagName === 'IMG') {
+                      imgUrl = cur.currentSrc || cur.src || '';
+                    }
+                    if (!linkUrl && cur.tagName === 'A' && cur.href) {
+                      linkUrl = cur.href;
+                      linkText = (cur.innerText || cur.textContent || cur.title || '').trim();
+                    }
+                    if (linkUrl && imgUrl) break;
                   }
-                  if (!linkUrl && cur.tagName === 'A' && cur.href) {
-                    linkUrl = cur.href;
-                    linkText = (cur.innerText || cur.title || '').trim();
+                  if (cur.assignedSlot) {
+                    cur = cur.assignedSlot;
+                  } else if (cur.parentElement) {
+                    cur = cur.parentElement;
+                  } else if (cur.parentNode && cur.parentNode.host) {
+                    cur = cur.parentNode.host;
+                  } else {
+                    break;
                   }
-                  if (linkUrl && imgUrl) break;
-                  cur = cur.parentElement;
                 }
                 if (linkUrl || imgUrl) {
                   window.__asmoPendingContextTarget = JSON.stringify({
@@ -464,7 +468,7 @@ object WebPageJsScripts {
                   });
                 }
               } catch (_e) {}
-            }, 460);
+            }, 440);
           }, { capture: true, passive: true });
 
           document.addEventListener('touchmove', function(ev) {
@@ -473,7 +477,7 @@ object WebPageJsScripts {
               return;
             }
             var t = ev.touches[0];
-            if (Math.abs(t.clientX - startX) > 12 || Math.abs(t.clientY - startY) > 12) {
+            if (Math.abs(t.clientX - startX) > 10 || Math.abs(t.clientY - startY) > 10) {
               clearPressTimer();
             }
           }, { capture: true, passive: true });
@@ -491,6 +495,28 @@ object WebPageJsScripts {
           return val;
         })();
     """.trimIndent()
+
+    fun parseLongPressPayload(rawResult: String?): PendingWebContextMenu? {
+        if (rawResult.isNullOrBlank()) return null
+        val trimmed = rawResult.trim()
+        val unwrapped = if (trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+            (PureJson.parse(trimmed) as? String) ?: return null
+        } else {
+            trimmed
+        }
+        if (!unwrapped.startsWith("{")) return null
+        val map = PureJson.parse(unwrapped) as? Map<*, *> ?: return null
+        val linkUrl = (map["linkUrl"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        val imageUrl = (map["imageUrl"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        val text = (map["linkText"] as? String)?.trim().orEmpty()
+            .ifBlank { (map["text"] as? String)?.trim().orEmpty() }
+        if (linkUrl == null && imageUrl == null) return null
+        return PendingWebContextMenu(
+            linkUrl = linkUrl,
+            imageUrl = imageUrl,
+            text = text,
+        )
+    }
 
     fun buildPrivacySignalsCall(
         gpcAndDntEnabled: Boolean,

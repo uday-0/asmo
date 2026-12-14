@@ -372,24 +372,31 @@ object WebImeJsScripts {
 
           document.addEventListener('keydown', function(event) {
             if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
-            var target = resolveDeepActiveElement(event.target);
+            var raw = event.target;
+            if (!raw || (raw.tagName !== 'INPUT' && raw.tagName !== 'TEXTAREA' && !raw.isContentEditable && !raw.shadowRoot)) return;
+            var target = resolveDeepActiveElement(raw);
             if (!isSearchInputForEnter(target)) return;
             event.preventDefault();
             triggerSubmitOnce(target);
           }, true);
 
           document.addEventListener('beforeinput', function(event) {
-            var target = resolveDeepActiveElement(event.target);
-            if (!isSearchInputForEnter(target)) return;
-            if (event.inputType === 'insertLineBreak' ||
-                (event.inputType === 'insertText' && (event.data === '\n' || event.data === '\r'))) {
-              event.preventDefault();
-              triggerSubmitOnce(target);
+            var raw = event.target;
+            if (!raw || (raw.tagName !== 'INPUT' && raw.tagName !== 'TEXTAREA' && !raw.isContentEditable && !raw.shadowRoot)) return;
+            if (event.inputType !== 'insertLineBreak' &&
+                !(event.inputType === 'insertText' && (event.data === '\n' || event.data === '\r'))) {
+              return;
             }
+            var target = resolveDeepActiveElement(raw);
+            if (!isSearchInputForEnter(target)) return;
+            event.preventDefault();
+            triggerSubmitOnce(target);
           }, true);
 
           document.addEventListener('input', function(event) {
-            var target = resolveDeepActiveElement(event.target);
+            var raw = event.target;
+            if (!raw || (raw.tagName !== 'INPUT' && raw.tagName !== 'TEXTAREA' && !raw.isContentEditable && !raw.shadowRoot)) return;
+            var target = resolveDeepActiveElement(raw);
             if (!isSearchInputForEnter(target)) return;
             if (typeof target.value === 'string' && /[\r\n]/.test(target.value)) {
               target.value = target.value.replace(/[\r\n]+/g, '');
@@ -405,7 +412,7 @@ object WebImeJsScripts {
         "(function(){ return window.__asmoGetInputState ? window.__asmoGetInputState() : null; })()"
 
     val ENSURE_AND_GET_STATE_CALL =
-        "(function(){ if (!window.__asmoImeBridgeInstalled) { $INSTALL_BRIDGE_JS } return window.__asmoGetInputState ? window.__asmoGetInputState() : null; })()"
+        "(function(){ return window.__asmoGetInputState ? window.__asmoGetInputState() : null; })()"
 
     const val SUBMIT_FORM_CALL =
         "(function(){ return window.__asmoSubmitActiveForm ? window.__asmoSubmitActiveForm() : false; })()"

@@ -44,6 +44,7 @@ class BrowserTabManager(
     private val appContext = context.applicationContext
     private val profileStore = ProfileStore(appContext)
     private val preferencesStore = BrowserPreferencesStore(appContext)
+    private val shortcutStore = HomeShortcutStore(appContext)
     private val shieldRepository = ShieldRuleRepository(appContext)
     private val historyRepository = HistoryRepository(appContext)
     private val downloadsRepository = DownloadsRepository(appContext)
@@ -80,6 +81,7 @@ class BrowserTabManager(
         val loadedProfiles = profileStore.loadProfiles()
         val storedActiveProfileId = profileStore.loadActiveProfileId(loadedProfiles)
         val loadedPreferences = preferencesStore.loadState()
+        val loadedShortcuts = shortcutStore.loadShortcuts()
         val initialShieldState = shieldRepository.state.value
         val validProfileIds = loadedProfiles.map { it.id }.toSet()
         val restored = sessionStore.loadSession(validProfileIds)
@@ -98,6 +100,7 @@ class BrowserTabManager(
             activePrivateTabId = null,
             isSecretLocked = loadedPreferences.lockSecretMode,
             preferences = loadedPreferences,
+            homeShortcuts = loadedShortcuts,
             shieldState = initialShieldState,
         )
 
@@ -734,6 +737,60 @@ class BrowserTabManager(
         )
     }
 
+    fun openUrlInSecretTab(url: String): String {
+        return createTab(
+            initialUrl = url,
+            isPrivate = true,
+            switchToNew = true,
+        )
+    }
+
+    fun openUrlInProfileTab(profileId: String, url: String): String? {
+        val current = _workspaceState.value
+        if (current.profiles.none { it.id == profileId }) return null
+        captureActiveTabPreview()
+        profileStore.saveActiveProfileId(profileId)
+        val newTab = buildTabRecord(
+            id = newTabId(),
+            url = url,
+            isPrivate = false,
+        )
+        createSession(tab = newTab, profileId = profileId, isPrivate = false)
+        _workspaceState.update { state ->
+            val existing = state.profileTabs[profileId].orEmpty()
+            state.copy(
+                activeProfileId = profileId,
+                isPrivateMode = false,
+                profileTabs = state.profileTabs + (profileId to (existing + newTab)),
+                activeNormalTabIds = state.activeNormalTabIds + (profileId to newTab.id),
+            )
+        }
+        syncActiveVideoState()
+        saveSessionNow()
+        return newTab.id
+    }
+
+    // Home Screen Shortcuts
+    fun addHomeShortcut(title: String, rawUrl: String): Boolean {
+        val next = HomeShortcutCodec.addShortcut(_workspaceState.value.homeShortcuts, title, rawUrl)
+            ?: return false
+        shortcutStore.saveShortcuts(next)
+        _workspaceState.update { it.copy(homeShortcuts = next) }
+        return true
+    }
+
+    fun removeHomeShortcut(shortcutId: String) {
+        val next = HomeShortcutCodec.removeShortcut(_workspaceState.value.homeShortcuts, shortcutId)
+        shortcutStore.saveShortcuts(next)
+        _workspaceState.update { it.copy(homeShortcuts = next) }
+    }
+
+    fun restoreDefaultHomeShortcuts() {
+        val next = HomeShortcutCodec.restoreDefaults()
+        shortcutStore.saveShortcuts(next)
+        _workspaceState.update { it.copy(homeShortcuts = next) }
+    }
+
     // Default Browser / External HTTP(S) Intent
     fun openExternalIntentUrl(rawUrl: String): String {
         val clean = rawUrl.trim()
@@ -1322,6 +1379,7 @@ class BrowserTabManager(
                 isDesktopMode = browserState.isDesktopMode,
                 pageScalePercent = browserState.pageScalePercent,
                 isHomeScreen = browserState.isHomeScreen,
+                isAtTop = browserState.isAtTop,
                 scrollDirection = browserState.scrollDirection,
                 scrollEventSeq = browserState.scrollEventSeq,
                 blockedAdsCount = browserState.blockedAdsCount,

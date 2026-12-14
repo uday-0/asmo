@@ -1100,6 +1100,26 @@ object AsmoIcons {
         }
     }
 
+    val Pencil: ImageVector by lazy {
+        strokeIcon("AsmoPencil") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(15.2f, 4.8f)
+                lineTo(19.2f, 8.8f)
+                lineTo(8.6f, 19.4f)
+                horizontalLineTo(4.6f)
+                verticalLineTo(15.4f)
+                close()
+                moveTo(13.1f, 6.9f)
+                lineTo(17.1f, 10.9f)
+            }
+        }
+    }
+
     val CopyLink: ImageVector by lazy {
         strokeIcon("AsmoCopyLink") {
             path(

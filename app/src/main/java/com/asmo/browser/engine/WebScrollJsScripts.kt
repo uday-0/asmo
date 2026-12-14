@@ -16,10 +16,12 @@ object WebScrollJsScripts {
             );
           }
 
+          var initialY = getWindowScrollTop();
           var state = {
-            anchorY: getWindowScrollTop(),
+            anchorY: initialY,
             dir: 'none',
             seq: 0,
+            atTop: initialY <= 1,
             rafPending: false
           };
           window.__asmoScrollState = state;
@@ -29,6 +31,7 @@ object WebScrollJsScripts {
           function evaluateDirection() {
             state.rafPending = false;
             var currentY = getWindowScrollTop();
+            state.atTop = currentY <= 1;
             if (currentY <= 8) {
               state.anchorY = currentY;
               if (state.dir !== 'up') {
@@ -65,14 +68,7 @@ object WebScrollJsScripts {
         })();
     """.trimIndent()
 
-    val READ_SCROLL_STATE_CALL = """
-        (function() {
-          if (!window.__asmoScrollBridgeInstalled) {
-            $INSTALL_SCROLL_LISTENER_JS
-          }
-          var s = window.__asmoScrollState;
-          if (!s) return 'none:0';
-          return s.dir + ':' + s.seq;
-        })();
-    """.trimIndent()
+    // Compact IPC check (never embeds full listener script during scroll ticks)
+    const val READ_SCROLL_STATE_CALL =
+        "(function(){var s=window.__asmoScrollState;return s?(s.dir+':'+s.seq+':'+(s.atTop?1:0)):'';})()"
 }

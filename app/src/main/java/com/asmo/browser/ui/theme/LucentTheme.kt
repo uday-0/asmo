@@ -105,6 +105,15 @@ data class LucentPalette(
     val settingsBackdrop: Color,
     val settingsCardFill: Color,
     val settingsBorder: Color,
+    val urlBarFill: Color,
+    val urlBarElevatedFill: Color,
+    val urlBarPrivateFill: Color,
+    val urlBarPrivateElevatedFill: Color,
+    val urlBarBorder: Color,
+    val urlBarPrivateBorder: Color,
+    val urlBarPrimaryInk: Color,
+    val urlBarSecondaryInk: Color,
+    val urlBarDivider: Color,
     val normalOverviewScrim: Color,
     val privateOverviewScrim: Color,
     val popoverScrim: Color,
@@ -135,6 +144,16 @@ data class LucentPalette(
 
     fun overviewBackdropScrim(isPrivate: Boolean): Color =
         if (isPrivate) privateOverviewScrim else normalOverviewScrim
+
+    fun urlCapsuleFill(isPrivate: Boolean, elevated: Boolean): Color = when {
+        isPrivate && elevated -> urlBarPrivateElevatedFill
+        isPrivate -> urlBarPrivateFill
+        elevated -> urlBarElevatedFill
+        else -> urlBarFill
+    }
+
+    fun urlCapsuleBorder(isPrivate: Boolean): Color =
+        if (isPrivate) urlBarPrivateBorder else urlBarBorder
 }
 
 private val LightLucentPalette = LucentPalette(
@@ -162,6 +181,15 @@ private val LightLucentPalette = LucentPalette(
     settingsBackdrop = Color(0xFFF1F4F9),
     settingsCardFill = Color(0xEBFFFFFF),
     settingsBorder = Color.Black.copy(alpha = 0.08f),
+    urlBarFill = Color(0xC2171A22),
+    urlBarElevatedFill = Color(0xDF181B24),
+    urlBarPrivateFill = Color(0xC62D1E47),
+    urlBarPrivateElevatedFill = Color(0xE2322250),
+    urlBarBorder = Color.White.copy(alpha = 0.24f),
+    urlBarPrivateBorder = Color(0x6EE2D1FF),
+    urlBarPrimaryInk = Color(0xFFF7F9FC),
+    urlBarSecondaryInk = Color(0xFFC0C9D9),
+    urlBarDivider = Color.White.copy(alpha = 0.16f),
     normalOverviewScrim = Color(0x6CF1F5FC),
     privateOverviewScrim = Color(0x78E5DDFD),
     popoverScrim = Color(0x400B1018),
@@ -194,6 +222,15 @@ private val DarkLucentPalette = LucentPalette(
     settingsBackdrop = Color(0xFF090A0D),
     settingsCardFill = Color(0xE015181F),
     settingsBorder = Color.White.copy(alpha = 0.08f),
+    urlBarFill = Color(0xC4161920),
+    urlBarElevatedFill = Color(0xE0181B24),
+    urlBarPrivateFill = Color(0xC82C1E45),
+    urlBarPrivateElevatedFill = Color(0xE331214D),
+    urlBarBorder = Color.White.copy(alpha = 0.25f),
+    urlBarPrivateBorder = Color(0x70E5D7FF),
+    urlBarPrimaryInk = Color(0xFFF7F9FC),
+    urlBarSecondaryInk = Color(0xFFC2CBD9),
+    urlBarDivider = Color.White.copy(alpha = 0.16f),
     normalOverviewScrim = Color(0x68141822),
     privateOverviewScrim = Color(0x78231A38),
     popoverScrim = Color(0x6C000000),
