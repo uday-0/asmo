@@ -20,4 +20,5 @@ data class BrowserState(
     val isHomeScreen: Boolean = true,
     val scrollDirection: WebScrollDirection = WebScrollDirection.NONE,
     val scrollEventSeq: Int = 0,
+    val blockedAdsCount: Int = 0,
 )

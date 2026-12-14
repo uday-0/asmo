@@ -1,6 +1,5 @@
 package com.asmo.browser.engine
 
-import com.asmo.browser.config.AppConfig
 import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -16,7 +15,10 @@ object UrlResolver {
         Regex("^((25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)(:\\d{1,5})?([/?#].*)?$")
     private val WHITESPACE_REGEX = Regex("\\s")
 
-    fun resolve(rawInput: String): String? {
+    fun resolve(
+        rawInput: String,
+        searchEngine: SearchEngine = SearchEngine.GOOGLE,
+    ): String? {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return null
 
@@ -31,7 +33,26 @@ object UrlResolver {
         }
 
         val encoded = URLEncoder.encode(trimmed, StandardCharsets.UTF_8.name())
-        return "${AppConfig.SEARCH_URL_PREFIX}$encoded"
+        return "${searchEngine.searchUrlPrefix}$encoded"
+    }
+
+    fun extractRawHost(url: String): String? {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty() || trimmed.equals("about:blank", ignoreCase = true)) {
+            return null
+        }
+        val parsed = runCatching { URI(trimmed).host }.getOrNull()?.takeIf { it.isNotBlank() }
+        if (parsed != null) return parsed.lowercase()
+        val fallback = trimmed
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .substringBefore('/')
+            .substringBefore('?')
+            .substringBefore('#')
+            .substringBefore(':')
+            .trim()
+            .lowercase()
+        return fallback.takeIf { it.isNotEmpty() && !it.startsWith("about") }
     }
 
     fun extractDisplayDomain(url: String): String {
@@ -39,18 +60,11 @@ object UrlResolver {
         if (trimmed.isEmpty() || trimmed.equals("about:blank", ignoreCase = true)) {
             return "New Tab"
         }
-        val host = runCatching { URI(trimmed).host }.getOrNull()
-            ?.takeIf { it.isNotBlank() }
+        val host = extractRawHost(trimmed)
         if (host != null) {
-            return host.removePrefix("www.").removePrefix("WWW.")
+            return host.removePrefix("www.")
         }
-        return trimmed
-            .removePrefix("https://")
-            .removePrefix("http://")
-            .substringBefore('/')
-            .substringBefore('?')
-            .removePrefix("www.")
-            .ifBlank { "New Tab" }
+        return "New Tab"
     }
 
     private fun looksLikeHost(input: String): Boolean {

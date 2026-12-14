@@ -21,11 +21,13 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import org.wpewebkit.wpeview.WPEContext
 import org.wpewebkit.wpeview.WPEView
 
 class AsmoWebView : WPEView {
     constructor(context: Context) : super(context)
     constructor(context: Context, attrs: AttributeSet?) : super(context, attrs)
+    constructor(wpeContext: WPEContext) : super(wpeContext)
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -44,6 +46,7 @@ class AsmoWebView : WPEView {
     private var lastScrollSeq: Int = 0
     private var isScrollTrackingActive: Boolean = false
     private var scrollStopAtMs: Long = 0L
+    private var isDestroyedView: Boolean = false
 
     private var downX: Float = 0f
     private var downY: Float = 0f
@@ -132,7 +135,7 @@ class AsmoWebView : WPEView {
     private val delayedRefreshLong = Runnable { refreshDomInputState(showKeyboardIfEditable = true) }
     private val focusPollRunnable = object : Runnable {
         override fun run() {
-            if (!isAttachedToWindow || !hasWindowFocus() || !isFocused || !activeInputState.editable) {
+            if (isDestroyedView || !isAttachedToWindow || !hasWindowFocus() || !isFocused || !activeInputState.editable) {
                 isPollingActive = false
                 return
             }
@@ -142,7 +145,7 @@ class AsmoWebView : WPEView {
     }
     private val scrollPollRunnable = object : Runnable {
         override fun run() {
-            if (!isAttachedToWindow) {
+            if (isDestroyedView || !isAttachedToWindow) {
                 isScrollTrackingActive = false
                 return
             }
@@ -183,6 +186,7 @@ class AsmoWebView : WPEView {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (isDestroyedView) return false
         scaleDetector.onTouchEvent(ev)
         doubleTapDetector.onTouchEvent(ev)
 
@@ -293,10 +297,41 @@ class AsmoWebView : WPEView {
         super.onDetachedFromWindow()
     }
 
+    override fun destroy() {
+        if (isDestroyedView) return
+        isDestroyedView = true
+        zoomAnimator?.cancel()
+        cancelDelayedRefreshes()
+        stopFocusPolling()
+        stopScrollTracking()
+        activeInputConnection = null
+        cachedSurfaceView = null
+        onScrollDirectionChanged = null
+        onBackdropSampleTick = null
+        onScrollIdle = null
+        runCatching { super.destroy() }
+    }
+
+    fun safeEvaluateJavascript(script: String, callback: ((String?) -> Unit)? = null) {
+        if (isDestroyedView) return
+        runCatching {
+            if (callback == null) {
+                evaluateJavascript(script, null)
+            } else {
+                evaluateJavascript(script) { result ->
+                    if (!isDestroyedView) {
+                        callback(result)
+                    }
+                }
+            }
+        }
+    }
+
     fun onPageFinished() {
+        if (isDestroyedView) return
         lastScrollSeq = 0
-        evaluateJavascript(WebImeJsScripts.INSTALL_BRIDGE_JS, null)
-        evaluateJavascript(WebScrollJsScripts.INSTALL_SCROLL_LISTENER_JS, null)
+        safeEvaluateJavascript(WebImeJsScripts.INSTALL_BRIDGE_JS)
+        safeEvaluateJavascript(WebScrollJsScripts.INSTALL_SCROLL_LISTENER_JS)
         refreshDomInputState(showKeyboardIfEditable = false)
     }
 
@@ -317,7 +352,7 @@ class AsmoWebView : WPEView {
         lastEditTimestampMs = SystemClock.uptimeMillis()
         updateLocalBeforeCursorOnReplace(prevLen, newText)
         val script = WebImeJsScripts.buildReplaceComposingCall(prevLen, newText, isComposing)
-        evaluateJavascript(script) { result ->
+        safeEvaluateJavascript(script) { result ->
             runOnMainThread {
                 if (isNoActiveResult(result)) {
                     activeInputConnection?.resetComposing()
@@ -337,7 +372,7 @@ class AsmoWebView : WPEView {
         lastEditTimestampMs = SystemClock.uptimeMillis()
         updateLocalBeforeCursorOnDelete(beforeLength)
         val script = WebImeJsScripts.buildDeleteSurroundingCall(beforeLength, afterLength)
-        evaluateJavascript(script) { result ->
+        safeEvaluateJavascript(script) { result ->
             runOnMainThread {
                 if (isNoActiveResult(result) && beforeLength > 0) {
                     repeat(beforeLength) { fallbackBackspace() }
@@ -347,12 +382,13 @@ class AsmoWebView : WPEView {
     }
 
     internal fun submitActiveFormAndHideKeyboard() {
-        evaluateJavascript(WebImeJsScripts.SUBMIT_FORM_CALL, null)
+        safeEvaluateJavascript(WebImeJsScripts.SUBMIT_FORM_CALL)
         hideSoftKeyboard()
         refreshDomInputState(showKeyboardIfEditable = false)
     }
 
     private fun fallbackBackspace() {
+        if (isDestroyedView) return
         super.onKeyUp(
             KeyEvent.KEYCODE_DEL,
             KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL),
@@ -360,8 +396,9 @@ class AsmoWebView : WPEView {
     }
 
     private fun refreshDomInputState(showKeyboardIfEditable: Boolean) {
-        evaluateJavascript(WebImeJsScripts.ENSURE_AND_GET_STATE_CALL) { raw ->
-            val parsed = WebInputState.parseFromJsResult(raw) ?: return@evaluateJavascript
+        if (isDestroyedView || !isAttachedToWindow) return
+        safeEvaluateJavascript(WebImeJsScripts.ENSURE_AND_GET_STATE_CALL) { raw ->
+            val parsed = WebInputState.parseFromJsResult(raw) ?: return@safeEvaluateJavascript
             runOnMainThread {
                 applyDomInputState(parsed, showKeyboardIfEditable)
             }
@@ -369,7 +406,7 @@ class AsmoWebView : WPEView {
     }
 
     private fun applyDomInputState(newState: WebInputState, showKeyboardIfEditable: Boolean) {
-        if (!isAttachedToWindow) return
+        if (isDestroyedView || !isAttachedToWindow) return
 
         val oldState = activeInputState
         val imeConfigChanged = !oldState.hasSameImeConfiguration(newState)
@@ -472,7 +509,7 @@ class AsmoWebView : WPEView {
     }
 
     private fun scheduleScrollTracking(durationMs: Long) {
-        if (!isAttachedToWindow) return
+        if (isDestroyedView || !isAttachedToWindow) return
         if (onScrollDirectionChanged == null && onBackdropSampleTick == null) return
         val newDeadline = SystemClock.uptimeMillis() + durationMs
         if (newDeadline > scrollStopAtMs) {
@@ -581,18 +618,18 @@ class AsmoWebView : WPEView {
     }
 
     private fun pollScrollDirection() {
-        if (!isAttachedToWindow) return
-        evaluateJavascript(WebScrollJsScripts.READ_SCROLL_STATE_CALL) { raw ->
-            val cleaned = raw?.trim()?.trim('"') ?: return@evaluateJavascript
+        if (isDestroyedView || !isAttachedToWindow) return
+        safeEvaluateJavascript(WebScrollJsScripts.READ_SCROLL_STATE_CALL) { raw ->
+            val cleaned = raw?.trim()?.trim('"') ?: return@safeEvaluateJavascript
             val parts = cleaned.split(':')
-            if (parts.size != 2) return@evaluateJavascript
-            val seq = parts[1].toIntOrNull() ?: return@evaluateJavascript
-            if (seq <= lastScrollSeq) return@evaluateJavascript
+            if (parts.size != 2) return@safeEvaluateJavascript
+            val seq = parts[1].toIntOrNull() ?: return@safeEvaluateJavascript
+            if (seq <= lastScrollSeq) return@safeEvaluateJavascript
 
             val direction = when (parts[0]) {
                 "down" -> WebScrollDirection.DOWN
                 "up" -> WebScrollDirection.UP
-                else -> return@evaluateJavascript
+                else -> return@safeEvaluateJavascript
             }
             lastScrollSeq = seq
             runOnMainThread {
@@ -602,10 +639,15 @@ class AsmoWebView : WPEView {
     }
 
     private inline fun runOnMainThread(crossinline block: () -> Unit) {
+        if (isDestroyedView) return
         if (Looper.myLooper() == Looper.getMainLooper()) {
             block()
         } else {
-            mainHandler.post { block() }
+            mainHandler.post {
+                if (!isDestroyedView) {
+                    block()
+                }
+            }
         }
     }
 

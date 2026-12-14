@@ -7,9 +7,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import com.asmo.browser.engine.AppThemeMode
 import com.asmo.browser.ui.BrowserScreen
 import com.asmo.browser.ui.theme.AsmoTheme
 
@@ -31,7 +33,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            AsmoTheme {
+            val darkTheme = when (workspaceState.preferences.appThemeMode) {
+                AppThemeMode.FOLLOW_SYSTEM -> isSystemInDarkTheme()
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+            }
+
+            AsmoTheme(darkTheme = darkTheme) {
                 BrowserScreen(
                     workspaceState = workspaceState,
                     updateState = updateState,
@@ -56,8 +64,22 @@ class MainActivity : ComponentActivity() {
                     onLeaveOverview = viewModel.tabManager::ensureTabBeforeLeavingOverview,
                     onToggleDesktopMode = viewModel.tabManager::toggleDesktopMode,
                     onChangePageScale = viewModel.tabManager::setPageScale,
+                    onUpdateFooterLift = viewModel.tabManager::updateActiveFooterLift,
+                    onSelectSearchEngine = viewModel.tabManager::setSearchEngine,
+                    onSelectAppThemeMode = viewModel.tabManager::setAppThemeMode,
+                    onToggleDarkModeForWebsites = viewModel.tabManager::setDarkModeForWebsites,
+                    onToggleUseWebsiteDarkTheme = viewModel.tabManager::setUseWebsiteDarkTheme,
+                    onChangeWebDarkBrightness = viewModel.tabManager::setWebDarkBrightnessPercent,
+                    onToggleShieldEnabled = viewModel.tabManager::setShieldEnabled,
+                    onToggleSiteShield = { viewModel.tabManager.toggleActiveSiteShield() },
+                    onRemovePausedShieldDomain = viewModel.tabManager::removePausedShieldDomain,
+                    onClearPausedShieldDomains = viewModel.tabManager::clearPausedShieldDomains,
                     onSelectViewportMode = viewModel.tabManager::setViewportMode,
+                    onChangePageTextSize = viewModel.tabManager::setPageTextSizePercent,
                     onChangeDesktopDefaultScale = viewModel.tabManager::setDesktopDefaultScale,
+                    onToggleBlockPopups = viewModel.tabManager::setBlockPopups,
+                    onToggleEnableJavaScript = viewModel.tabManager::setEnableJavaScript,
+                    onClearBrowsingData = viewModel.tabManager::clearBrowsingData,
                     onSharePage = ::sharePage,
                     onSelectProfile = viewModel.tabManager::selectProfile,
                     onCreateProfile = viewModel.tabManager::createProfile,

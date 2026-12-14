@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.asmo.browser.engine.AppThemeMode
 import com.asmo.browser.engine.AsmoWebView
 import com.asmo.browser.engine.BookmarkEntry
 import com.asmo.browser.engine.BottomBarViewportMode
@@ -70,6 +71,7 @@ import com.asmo.browser.engine.BrowserProfile
 import com.asmo.browser.engine.BrowserTab
 import com.asmo.browser.engine.BrowserWorkspaceState
 import com.asmo.browser.engine.ProfileIconKey
+import com.asmo.browser.engine.SearchEngine
 import com.asmo.browser.engine.WebScrollDirection
 import com.asmo.browser.ui.components.BottomBarMode
 import com.asmo.browser.ui.components.BottomGestureBridge
@@ -130,8 +132,22 @@ fun BrowserScreen(
     onLeaveOverview: () -> Unit,
     onToggleDesktopMode: () -> Unit,
     onChangePageScale: (Int) -> Unit,
+    onUpdateFooterLift: (barLiftCssPx: Int, scrollPadCssPx: Int) -> Unit,
+    onSelectSearchEngine: (SearchEngine) -> Unit,
+    onSelectAppThemeMode: (AppThemeMode) -> Unit,
+    onToggleDarkModeForWebsites: (Boolean) -> Unit,
+    onToggleUseWebsiteDarkTheme: (Boolean) -> Unit,
+    onChangeWebDarkBrightness: (Int) -> Unit,
+    onToggleShieldEnabled: (Boolean) -> Unit,
+    onToggleSiteShield: () -> Unit,
+    onRemovePausedShieldDomain: (String) -> Unit,
+    onClearPausedShieldDomains: () -> Unit,
     onSelectViewportMode: (BottomBarViewportMode) -> Unit,
+    onChangePageTextSize: (Int) -> Unit,
     onChangeDesktopDefaultScale: (Int) -> Unit,
+    onToggleBlockPopups: (Boolean) -> Unit,
+    onToggleEnableJavaScript: (Boolean) -> Unit,
+    onClearBrowsingData: (closeOpenTabs: Boolean) -> Unit,
     onSharePage: (url: String, title: String) -> Unit,
     onSelectProfile: (String) -> Unit,
     onCreateProfile: (name: String, iconKey: ProfileIconKey, accentTint: Long) -> Boolean,
@@ -269,22 +285,31 @@ fun BrowserScreen(
         }
     }
 
-    // Safe Viewport dynamic padding animates cleanly between Expanded (58.dp capsule) and Collapsed (39.dp pill)
-    val expandedSafeInset = 82.dp
-    val collapsedSafeInset = 61.dp
-    val safeBottomInsetDp by animateDpAsState(
+    // Cropped Viewport dynamic padding (optional mode); Smart Floating stays edge-to-edge behind bar.
+    val expandedCroppedInset = 82.dp
+    val collapsedCroppedInset = 49.dp
+    val croppedBottomInsetDp by animateDpAsState(
         targetValue = when {
-            viewportMode != BottomBarViewportMode.SAFE_VIEWPORT || isHomeScreen -> 0.dp
-            bottomBarMode == BottomBarMode.COLLAPSED_PILL -> collapsedSafeInset
-            else -> expandedSafeInset
+            viewportMode != BottomBarViewportMode.CROPPED_VIEWPORT || isHomeScreen -> 0.dp
+            bottomBarMode == BottomBarMode.COLLAPSED_PILL -> collapsedCroppedInset
+            else -> expandedCroppedInset
         },
         animationSpec = LucentMotion.collapseSpring(),
-        label = "safeViewportBottomInset",
+        label = "croppedViewportBottomInset",
     )
 
     val navBarHeightDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
     val pullProgress = gestureBridge.overviewPullProgress.coerceIn(0f, 1f)
     val showCarouselStage = abs(gestureBridge.horizontalDragFraction) > 0.002f && !isFullScreenOverlayOpen
+
+    LaunchedEffect(bottomBarMode, viewportMode, isHomeScreen, activeTabId, navBarHeightDp) {
+        val barLiftCssPx = if (bottomBarMode == BottomBarMode.COLLAPSED_PILL) {
+            (navBarHeightDp.value + 50f).toInt().coerceAtLeast(48)
+        } else {
+            (navBarHeightDp.value + 82f).toInt().coerceAtLeast(78)
+        }
+        onUpdateFooterLift(barLiftCssPx, barLiftCssPx + 14)
+    }
 
     CompositionLocalProvider(
         LocalLucentPrivateMode provides workspaceState.isPrivateMode,
@@ -295,16 +320,16 @@ fun BrowserScreen(
                 .fillMaxSize()
                 .background(if (palette.isDark) Color(0xFF0E1014) else Color(0xFFF3F5F9)),
         ) {
-            // Persistent WPEView host (idle when on Home Screen; softly scales & rounds corners on hold-lift)
+            // Persistent WPEView host (idle when on Home Screen; edge-to-edge in Smart Floating mode)
             val webHostModifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .then(
-                    if (viewportMode == BottomBarViewportMode.SAFE_VIEWPORT) {
+                    if (viewportMode == BottomBarViewportMode.CROPPED_VIEWPORT) {
                         Modifier
                             .navigationBarsPadding()
                             .imePadding()
-                            .padding(bottom = safeBottomInsetDp)
+                            .padding(bottom = croppedBottomInsetDp)
                     } else {
                         Modifier.imePadding()
                     },
@@ -405,8 +430,9 @@ fun BrowserScreen(
             }
 
             // Live Throttled Frosted PixelCopy Backdrop Strip for Webpage Bottom Capsule
-            if (!isHomeScreen && !isFullScreenOverlayOpen && !showCarouselStage && bottomBackdropBitmap != null) {
-                val stripImage = remember(bottomBackdropBitmap) { bottomBackdropBitmap.asImageBitmap() }
+            val validBackdropBitmap = bottomBackdropBitmap?.takeUnless { it.isRecycled }
+            if (!isHomeScreen && !isFullScreenOverlayOpen && !showCarouselStage && validBackdropBitmap != null) {
+                val stripImage = remember(validBackdropBitmap) { validBackdropBitmap.asImageBitmap() }
                 val stripHeight = navBarHeightDp + 104.dp
                 Box(
                     modifier = Modifier
@@ -416,7 +442,7 @@ fun BrowserScreen(
                         .lucentBackdropSource(
                             state = rootBackdropState,
                             zIndex = 0.2f,
-                            drawToScreen = (viewportMode == BottomBarViewportMode.SAFE_VIEWPORT),
+                            drawToScreen = (viewportMode == BottomBarViewportMode.CROPPED_VIEWPORT),
                         ),
                 ) {
                     Image(
@@ -559,9 +585,22 @@ fun BrowserScreen(
             ) {
                 SettingsScreen(
                     preferences = workspaceState.preferences,
+                    shieldState = workspaceState.shieldState,
                     profileCount = workspaceState.profiles.size,
+                    onSelectSearchEngine = onSelectSearchEngine,
+                    onSelectAppThemeMode = onSelectAppThemeMode,
+                    onToggleDarkModeForWebsites = onToggleDarkModeForWebsites,
+                    onToggleUseWebsiteDarkTheme = onToggleUseWebsiteDarkTheme,
+                    onChangeWebDarkBrightness = onChangeWebDarkBrightness,
+                    onToggleShieldEnabled = onToggleShieldEnabled,
+                    onRemovePausedShieldDomain = onRemovePausedShieldDomain,
+                    onClearPausedShieldDomains = onClearPausedShieldDomains,
                     onSelectViewportMode = onSelectViewportMode,
+                    onChangePageTextSize = onChangePageTextSize,
                     onChangeDesktopDefaultScale = onChangeDesktopDefaultScale,
+                    onToggleBlockPopups = onToggleBlockPopups,
+                    onToggleEnableJavaScript = onToggleEnableJavaScript,
+                    onClearBrowsingData = onClearBrowsingData,
                     onOpenManageProfiles = { isManageProfilesDialogOpen = true },
                     onOpenBookmarks = { isBookmarksOpen = true },
                     onCheckForUpdates = onCheckUpdate,
@@ -609,7 +648,9 @@ fun BrowserScreen(
                 visible = isMoreMenuOpen,
                 activeTab = activeTab,
                 totalSpaceTabs = workspaceState.currentSpaceTabs.size,
+                shieldState = workspaceState.shieldState,
                 onDismiss = { isMoreMenuOpen = false },
+                onToggleSiteShield = onToggleSiteShield,
                 onOpenBookmarks = { isBookmarksOpen = true },
                 onOpenAllTabs = { openTabOverview() },
                 onNewTab = {
@@ -738,17 +779,19 @@ private fun CarouselTabCardPage(
                 isPrivateMode = isPrivateMode,
                 activeProfile = activeProfile,
             )
-        } else if (tab.previewBitmap != null) {
-            val img = remember(tab.previewBitmap) { tab.previewBitmap.asImageBitmap() }
-            Image(
-                bitmap = img,
-                contentDescription = tab.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding(),
-            )
         } else {
+            val validPreview = tab.previewBitmap?.takeUnless { it.isRecycled }
+            if (validPreview != null) {
+                val img = remember(validPreview) { validPreview.asImageBitmap() }
+                Image(
+                    bitmap = img,
+                    contentDescription = tab.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding(),
+                )
+            } else {
             val accent = if (isPrivateMode) palette.privateAccent else Color(activeProfile.accentTint)
             Column(
                 modifier = Modifier
@@ -796,6 +839,7 @@ private fun CarouselTabCardPage(
                     )
                 }
             }
+        }
         }
     }
 }

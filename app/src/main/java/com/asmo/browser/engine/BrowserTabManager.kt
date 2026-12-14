@@ -3,6 +3,7 @@ package com.asmo.browser.engine
 import android.content.Context
 import android.graphics.Bitmap
 import com.asmo.browser.config.AppConfig
+import com.asmo.browser.shield.ShieldRuleRepository
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -11,6 +12,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.wpewebkit.wpeview.WPECallback
+import org.wpewebkit.wpeview.WPEContext
 
 class BrowserTabManager(
     context: Context,
@@ -24,9 +27,12 @@ class BrowserTabManager(
         var observerJob: Job? = null,
     )
 
-    private val profileStore = ProfileStore(context)
-    private val preferencesStore = BrowserPreferencesStore(context)
+    private val appContext = context.applicationContext
+    private val profileStore = ProfileStore(appContext)
+    private val preferencesStore = BrowserPreferencesStore(appContext)
+    private val shieldRepository = ShieldRuleRepository(appContext)
     private val sessions = mutableMapOf<String, TabSession>()
+    private var sharedWpeContext: WPEContext? = null
 
     private val _workspaceState = MutableStateFlow(BrowserWorkspaceState())
     val workspaceState: StateFlow<BrowserWorkspaceState> = _workspaceState.asStateFlow()
@@ -35,11 +41,25 @@ class BrowserTabManager(
     val bottomBackdropBitmap: StateFlow<Bitmap?> = _bottomBackdropBitmap.asStateFlow()
 
     private var lastStripHeightPx: Int = 180
+    private var footerLiftCssPx: Int = 82
+    private var footerScrollPadCssPx: Int = 92
 
     init {
         val loadedProfiles = profileStore.loadProfiles()
         val activeProfileId = profileStore.loadActiveProfileId(loadedProfiles)
         val loadedPreferences = preferencesStore.loadState()
+        val initialShieldState = shieldRepository.state.value
+        _workspaceState.value = BrowserWorkspaceState(
+            profiles = loadedProfiles,
+            activeProfileId = activeProfileId,
+            isPrivateMode = false,
+            profileTabs = emptyMap(),
+            privateTabs = emptyList(),
+            activeNormalTabIds = emptyMap(),
+            activePrivateTabId = null,
+            preferences = loadedPreferences,
+            shieldState = initialShieldState,
+        )
         val initialTab = buildTabRecord(
             id = newTabId(),
             url = "",
@@ -50,16 +70,17 @@ class BrowserTabManager(
             profileId = activeProfileId,
             isPrivate = false,
         )
-        _workspaceState.value = BrowserWorkspaceState(
-            profiles = loadedProfiles,
-            activeProfileId = activeProfileId,
-            isPrivateMode = false,
-            profileTabs = mapOf(activeProfileId to listOf(initialTab)),
-            privateTabs = emptyList(),
-            activeNormalTabIds = mapOf(activeProfileId to initialTab.id),
-            activePrivateTabId = null,
-            preferences = loadedPreferences,
-        )
+        _workspaceState.update { state ->
+            state.copy(
+                profileTabs = mapOf(activeProfileId to listOf(initialTab)),
+                activeNormalTabIds = mapOf(activeProfileId to initialTab.id),
+            )
+        }
+        scope.launch {
+            shieldRepository.state.collect { nextShield ->
+                _workspaceState.update { it.copy(shieldState = nextShield) }
+            }
+        }
     }
 
     fun getOrCreateWebView(tabId: String, activityContext: Context): AsmoWebView? {
@@ -68,8 +89,10 @@ class BrowserTabManager(
         if (existing != null) {
             return existing
         }
-        val created = AsmoWebView(activityContext)
+        val wpeCtx = sharedWpeContext ?: WPEContext(appContext).also { sharedWpeContext = it }
+        val created = AsmoWebView(wpeCtx)
         session.webView = created
+        session.controller.updateRuntimePolicy(buildRuntimePolicy(), reapplyShield = false)
         session.controller.attach(created)
         return created
     }
@@ -91,7 +114,10 @@ class BrowserTabManager(
             controller.loadInput(input)
             return
         }
-        val resolved = UrlResolver.resolve(input) ?: return
+        val resolved = UrlResolver.resolve(
+            rawInput = input,
+            searchEngine = _workspaceState.value.preferences.searchEngine,
+        ) ?: return
         createTab(initialUrl = resolved, isPrivate = _workspaceState.value.isPrivateMode, switchToNew = true)
     }
 
@@ -150,6 +176,131 @@ class BrowserTabManager(
         preferencesStore.saveViewportMode(mode)
         _workspaceState.update { current ->
             current.copy(preferences = current.preferences.copy(viewportMode = mode))
+        }
+        broadcastRuntimePolicy(reapplyShield = false)
+    }
+
+    fun updateActiveFooterLift(barLiftCssPx: Int, scrollPadCssPx: Int) {
+        if (footerLiftCssPx == barLiftCssPx && footerScrollPadCssPx == scrollPadCssPx) return
+        footerLiftCssPx = barLiftCssPx
+        footerScrollPadCssPx = scrollPadCssPx
+        activeController()?.updateFooterLift(barLiftCssPx, scrollPadCssPx)
+    }
+
+    fun setSearchEngine(engine: SearchEngine) {
+        if (_workspaceState.value.preferences.searchEngine == engine) return
+        preferencesStore.saveSearchEngine(engine)
+        _workspaceState.update { current ->
+            current.copy(preferences = current.preferences.copy(searchEngine = engine))
+        }
+        broadcastRuntimePolicy(reapplyShield = false)
+    }
+
+    fun setAppThemeMode(mode: AppThemeMode) {
+        if (_workspaceState.value.preferences.appThemeMode == mode) return
+        preferencesStore.saveAppThemeMode(mode)
+        _workspaceState.update { current ->
+            current.copy(preferences = current.preferences.copy(appThemeMode = mode))
+        }
+    }
+
+    fun setDarkModeForWebsites(enabled: Boolean) {
+        if (_workspaceState.value.preferences.darkModeForWebsites == enabled) return
+        preferencesStore.saveDarkModeForWebsites(enabled)
+        _workspaceState.update { current ->
+            current.copy(preferences = current.preferences.copy(darkModeForWebsites = enabled))
+        }
+        broadcastRuntimePolicy(reapplyShield = false)
+    }
+
+    fun setUseWebsiteDarkTheme(enabled: Boolean) {
+        if (_workspaceState.value.preferences.useWebsiteDarkTheme == enabled) return
+        preferencesStore.saveUseWebsiteDarkTheme(enabled)
+        _workspaceState.update { current ->
+            current.copy(preferences = current.preferences.copy(useWebsiteDarkTheme = enabled))
+        }
+        broadcastRuntimePolicy(reapplyShield = false)
+    }
+
+    fun setWebDarkBrightnessPercent(percent: Int) {
+        val clamped = AppConfig.clampDarkBrightnessPercent(percent)
+        if (_workspaceState.value.preferences.webDarkBrightnessPercent == clamped) return
+        preferencesStore.saveWebDarkBrightnessPercent(clamped)
+        _workspaceState.update { current ->
+            current.copy(preferences = current.preferences.copy(webDarkBrightnessPercent = clamped))
+        }
+        broadcastRuntimePolicy(reapplyShield = false)
+    }
+
+    fun setPageTextSizePercent(percent: Int) {
+        val clamped = AppConfig.clampTextSizePercent(percent)
+        if (_workspaceState.value.preferences.pageTextSizePercent == clamped) return
+        preferencesStore.savePageTextSizePercent(clamped)
+        _workspaceState.update { current ->
+            current.copy(preferences = current.preferences.copy(pageTextSizePercent = clamped))
+        }
+        broadcastRuntimePolicy(reapplyShield = false)
+    }
+
+    fun setBlockPopups(enabled: Boolean) {
+        if (_workspaceState.value.preferences.blockPopups == enabled) return
+        preferencesStore.saveBlockPopups(enabled)
+        _workspaceState.update { current ->
+            current.copy(preferences = current.preferences.copy(blockPopups = enabled))
+        }
+        broadcastRuntimePolicy(reapplyShield = true)
+    }
+
+    fun setEnableJavaScript(enabled: Boolean) {
+        if (_workspaceState.value.preferences.enableJavaScript == enabled) return
+        preferencesStore.saveEnableJavaScript(enabled)
+        _workspaceState.update { current ->
+            current.copy(preferences = current.preferences.copy(enableJavaScript = enabled))
+        }
+        broadcastRuntimePolicy(reapplyShield = false)
+    }
+
+    fun setShieldEnabled(enabled: Boolean) {
+        shieldRepository.setShieldEnabled(enabled)
+        broadcastRuntimePolicy(reapplyShield = true)
+        val active = activeController()
+        if (active != null && !active.state.value.isHomeScreen) {
+            active.reload()
+        }
+    }
+
+    fun toggleActiveSiteShield(): Boolean {
+        val activeTab = _workspaceState.value.activeTab ?: return false
+        if (activeTab.isHomeScreen || activeTab.url.isBlank()) return false
+        val host = UrlResolver.extractRawHost(activeTab.url) ?: return false
+        val nowPaused = shieldRepository.toggleSitePaused(host)
+        activeController()?.reload()
+        return nowPaused
+    }
+
+    fun removePausedShieldDomain(domain: String) {
+        shieldRepository.removePausedDomain(domain)
+        broadcastRuntimePolicy(reapplyShield = true)
+    }
+
+    fun clearPausedShieldDomains() {
+        shieldRepository.clearPausedDomains()
+        broadcastRuntimePolicy(reapplyShield = true)
+    }
+
+    fun clearBrowsingData(closeOpenTabs: Boolean = false) {
+        runCatching {
+            sharedWpeContext?.cookieManager?.removeAllCookies(WPECallback { _ -> })
+        }
+        _bottomBackdropBitmap.value = null
+        if (closeOpenTabs) {
+            closeAllTabsInCurrentSpace()
+        } else {
+            sessions.values.forEach { session ->
+                if (!session.controller.state.value.isHomeScreen) {
+                    session.controller.reload()
+                }
+            }
         }
     }
 
@@ -556,6 +707,31 @@ class BrowserTabManager(
 
     fun destroyAll() {
         sessions.keys.toList().forEach { destroySession(it) }
+        runCatching { sharedWpeContext?.destroy() }
+        sharedWpeContext = null
+    }
+
+    private fun buildRuntimePolicy(): WebPageRuntimePolicy {
+        val prefs = _workspaceState.value.preferences
+        return WebPageRuntimePolicy(
+            searchEngine = prefs.searchEngine,
+            viewportMode = prefs.viewportMode,
+            darkModeForWebsites = prefs.darkModeForWebsites,
+            useWebsiteDarkTheme = prefs.useWebsiteDarkTheme,
+            webDarkBrightnessPercent = prefs.webDarkBrightnessPercent,
+            pageTextSizePercent = prefs.pageTextSizePercent,
+            blockPopups = prefs.blockPopups,
+            enableJavaScript = prefs.enableJavaScript,
+            footerLiftCssPx = footerLiftCssPx,
+            footerScrollPadCssPx = footerScrollPadCssPx,
+        )
+    }
+
+    private fun broadcastRuntimePolicy(reapplyShield: Boolean) {
+        val policy = buildRuntimePolicy()
+        sessions.values.forEach { session ->
+            session.controller.updateRuntimePolicy(policy, reapplyShield = reapplyShield)
+        }
     }
 
     private fun createSession(
@@ -563,7 +739,14 @@ class BrowserTabManager(
         profileId: String?,
         isPrivate: Boolean,
     ) {
-        val controller = BrowserController(initialUrl = tab.url)
+        val controller = BrowserController(
+            initialUrl = tab.url,
+            shieldRepository = shieldRepository,
+        )
+        controller.updateRuntimePolicy(buildRuntimePolicy(), reapplyShield = false)
+        controller.onShieldBlockedDelta = { delta ->
+            shieldRepository.addBlockedDelta(delta)
+        }
         controller.onPageVisualReady = {
             if (_workspaceState.value.activeTabId == tab.id) {
                 controller.capturePreview { bitmap ->
@@ -628,6 +811,7 @@ class BrowserTabManager(
                 isHomeScreen = browserState.isHomeScreen,
                 scrollDirection = browserState.scrollDirection,
                 scrollEventSeq = browserState.scrollEventSeq,
+                blockedAdsCount = browserState.blockedAdsCount,
             )
         }
     }

@@ -1,13 +1,18 @@
 package com.asmo.browser.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,12 +24,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,32 +49,48 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.asmo.browser.BuildConfig
 import com.asmo.browser.config.AppConfig
+import com.asmo.browser.engine.AppThemeMode
 import com.asmo.browser.engine.BottomBarViewportMode
 import com.asmo.browser.engine.BrowserPreferencesState
+import com.asmo.browser.engine.SearchEngine
+import com.asmo.browser.shield.ShieldState
 import com.asmo.browser.ui.components.AsmoIcons
 import com.asmo.browser.ui.components.OneUiPullTitleSpacer
 import com.asmo.browser.ui.components.rememberOneUiHeaderController
 import com.asmo.browser.ui.theme.GeistFontFamily
-import com.asmo.browser.ui.theme.LocalLucentBackdropState
 import com.asmo.browser.ui.theme.LocalLucentPalette
 import com.asmo.browser.ui.theme.LocalLucentPrivateMode
 import com.asmo.browser.ui.theme.LucentCapsule
 import com.asmo.browser.ui.theme.LucentCircleButton
 import com.asmo.browser.ui.theme.LucentDialogSurface
-import com.asmo.browser.ui.theme.lucentBackdropSource
+import com.asmo.browser.ui.theme.LucentMotion
 import kotlinx.coroutines.launch
-import androidx.compose.runtime.rememberCoroutineScope
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
     preferences: BrowserPreferencesState,
+    shieldState: ShieldState,
     profileCount: Int,
+    onSelectSearchEngine: (SearchEngine) -> Unit,
+    onSelectAppThemeMode: (AppThemeMode) -> Unit,
+    onToggleDarkModeForWebsites: (Boolean) -> Unit,
+    onToggleUseWebsiteDarkTheme: (Boolean) -> Unit,
+    onChangeWebDarkBrightness: (Int) -> Unit,
+    onToggleShieldEnabled: (Boolean) -> Unit,
+    onRemovePausedShieldDomain: (String) -> Unit,
+    onClearPausedShieldDomains: () -> Unit,
     onSelectViewportMode: (BottomBarViewportMode) -> Unit,
+    onChangePageTextSize: (Int) -> Unit,
     onChangeDesktopDefaultScale: (Int) -> Unit,
+    onToggleBlockPopups: (Boolean) -> Unit,
+    onToggleEnableJavaScript: (Boolean) -> Unit,
+    onClearBrowsingData: (closeOpenTabs: Boolean) -> Unit,
     onOpenManageProfiles: () -> Unit,
     onOpenBookmarks: () -> Unit,
     onCheckForUpdates: () -> Unit,
@@ -69,251 +100,504 @@ fun SettingsScreen(
     val palette = LocalLucentPalette.current
     val isPrivateMode = LocalLucentPrivateMode.current
     val activeAccent = palette.activeAccent(isPrivateMode)
-    val backdropState = LocalLucentBackdropState.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
     val headerController = rememberOneUiHeaderController(expandFractionOfScreen = 0.28f)
     val headerFraction = headerController.expandFraction
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .nestedScroll(headerController.nestedScrollConnection)
-            .padding(horizontal = 16.dp),
-    ) {
-        Spacer(modifier = Modifier.height(10.dp))
+    var showPausedSitesDialog by remember { mutableStateOf(false) }
+    var showClearDataDialog by remember { mutableStateOf(false) }
 
-        // Compact Top Navigation Bar (allows One UI pull-down right from header or list!)
-        Row(
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .pointerInput(headerController) {
-                    detectVerticalDragGestures(
-                        onDragEnd = {
-                            scope.launch {
-                                val target = if (headerController.expandFraction >= 0.36f) {
-                                    headerController.maxExpandPx
-                                } else {
-                                    0f
-                                }
-                                headerController.expandOffsetPx.animateTo(target)
-                            }
-                        },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            scope.launch {
-                                val next = (headerController.expandOffsetPx.value + dragAmount)
-                                    .coerceIn(0f, headerController.maxExpandPx)
-                                headerController.expandOffsetPx.snapTo(next)
-                            }
-                        },
-                    )
-                },
-            verticalAlignment = Alignment.CenterVertically,
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .nestedScroll(headerController.nestedScrollConnection)
+                .padding(horizontal = 16.dp),
         ) {
-            LucentCircleButton(
-                onClick = onClose,
-                size = 46.dp,
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Compact Top Navigation Bar (allows One UI pull-down right from header or list)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(headerController) {
+                        detectVerticalDragGestures(
+                            onDragEnd = {
+                                scope.launch {
+                                    val target = if (headerController.expandFraction >= 0.36f) {
+                                        headerController.maxExpandPx
+                                    } else {
+                                        0f
+                                    }
+                                    headerController.expandOffsetPx.animateTo(
+                                        targetValue = target,
+                                        animationSpec = LucentMotion.snappySpring(),
+                                    )
+                                }
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                scope.launch {
+                                    val next = (headerController.expandOffsetPx.value + dragAmount)
+                                        .coerceIn(0f, headerController.maxExpandPx)
+                                    headerController.expandOffsetPx.snapTo(next)
+                                }
+                            },
+                        )
+                    },
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = AsmoIcons.ChevronLeft,
-                    contentDescription = "Back",
-                    tint = palette.primaryText,
-                    modifier = Modifier.size(23.dp),
+                LucentCircleButton(
+                    onClick = onClose,
+                    size = 46.dp,
+                ) {
+                    Icon(
+                        imageVector = AsmoIcons.ChevronLeft,
+                        contentDescription = "Back",
+                        tint = palette.primaryText,
+                        modifier = Modifier.size(23.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = "Settings",
+                    fontFamily = GeistFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 21.sp,
+                    color = palette.primaryText.copy(alpha = (1f - headerFraction * 1.4f).coerceIn(0f, 1f)),
                 )
             }
-            Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                text = "Settings",
-                fontFamily = GeistFontFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 21.sp,
-                color = palette.primaryText.copy(alpha = (1f - headerFraction * 1.4f).coerceIn(0f, 1f)),
+
+            // Samsung One UI Collapsible Large Header Void pushing rows into thumb reach
+            OneUiPullTitleSpacer(
+                title = "Settings",
+                controller = headerController,
             )
-        }
 
-        // Samsung One UI Collapsible Large Header Void pushing rows into thumb reach
-        OneUiPullTitleSpacer(
-            title = "Settings",
-            controller = headerController,
-        )
+            // IMPORTANT: Do NOT attach lucentBackdropSource here; child SettingsGroupCards sample OverviewAmbientBackdrop.
+            LazyColumn(
+                contentPadding = PaddingValues(top = 12.dp, bottom = 36.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
+                // 1. Search Engine
+                item(key = "search_engine") {
+                    SettingsGroupCard(title = "SEARCH ENGINE") {
+                        SearchEngine.entries.forEach { engine ->
+                            val selected = preferences.searchEngine == engine
+                            SettingsRadioRow(
+                                title = if (engine == SearchEngine.GOOGLE) "${engine.label} (Default)" else engine.label,
+                                subtitle = engine.searchUrlPrefix.removePrefix("https://").substringBefore('/'),
+                                selected = selected,
+                                activeAccent = activeAccent,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectSearchEngine(engine)
+                                },
+                            )
+                        }
+                    }
+                }
 
-        LazyColumn(
-            contentPadding = PaddingValues(top = 12.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier
-                .weight(1f)
-                .then(if (backdropState != null) Modifier.lucentBackdropSource(backdropState, zIndex = 1f) else Modifier),
-        ) {
-            // Section 1: Bottom Bar Layout (Safe Viewport Default vs Floating Overlay)
-            item {
-                SettingsGroupCard(title = "BOTTOM BAR LAYOUT") {
-                    BottomBarViewportMode.entries.forEachIndexed { idx, mode ->
-                        val selected = preferences.viewportMode == mode
+                // 2. Samsung Internet-Inspired Appearance & Dark Mode
+                item(key = "dark_mode") {
+                    SettingsGroupCard(title = "APPEARANCE & DARK MODE") {
+                        Text(
+                            text = "App Theme",
+                            fontFamily = GeistFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 14.sp,
+                            color = palette.secondaryText,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
+
+                        // App Theme 3-way pill selector
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(
-                                    if (selected) activeAccent.copy(alpha = 0.14f)
-                                    else Color.Transparent,
+                                .clip(CircleShape)
+                                .background(palette.subtleControlFill)
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            AppThemeMode.entries.forEach { mode ->
+                                val selected = preferences.appThemeMode == mode
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (selected) activeAccent.copy(alpha = 0.22f)
+                                            else Color.Transparent,
+                                        )
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectAppThemeMode(mode)
+                                        }
+                                        .padding(vertical = 9.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = when (mode) {
+                                            AppThemeMode.FOLLOW_SYSTEM -> "System"
+                                            AppThemeMode.LIGHT -> "Light"
+                                            AppThemeMode.DARK -> "Dark"
+                                        },
+                                        fontFamily = GeistFontFamily,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        fontSize = 13.sp,
+                                        color = if (selected) activeAccent else palette.primaryText,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+
+                        SettingsDivider()
+
+                        SettingsSwitchRow(
+                            title = "Dark Mode for Websites",
+                            subtitle = "Darkens light pages while preserving images and video",
+                            checked = preferences.darkModeForWebsites,
+                            activeAccent = activeAccent,
+                            onCheckedChange = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleDarkModeForWebsites(it)
+                            },
+                        )
+
+                        AnimatedVisibility(visible = preferences.darkModeForWebsites) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SettingsDivider()
+
+                                SettingsSwitchRow(
+                                    title = "Use Website Dark Theme",
+                                    subtitle = "Respect sites with native dark themes first",
+                                    checked = preferences.useWebsiteDarkTheme,
+                                    activeAccent = activeAccent,
+                                    onCheckedChange = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onToggleUseWebsiteDarkTheme(it)
+                                    },
                                 )
-                                .clickable {
+
+                                SettingsDivider()
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "Webpage Brightness in Dark Mode",
+                                            fontFamily = GeistFontFamily,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 14.5.sp,
+                                            color = palette.primaryText,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = "${preferences.webDarkBrightnessPercent}%",
+                                            fontFamily = GeistFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 14.sp,
+                                            color = activeAccent,
+                                        )
+                                    }
+                                    Slider(
+                                        value = preferences.webDarkBrightnessPercent.toFloat(),
+                                        onValueChange = { raw ->
+                                            val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(
+                                                AppConfig.MIN_DARK_BRIGHTNESS_PERCENT,
+                                                AppConfig.MAX_DARK_BRIGHTNESS_PERCENT,
+                                            )
+                                            onChangeWebDarkBrightness(snapped)
+                                        },
+                                        valueRange = AppConfig.MIN_DARK_BRIGHTNESS_PERCENT.toFloat()..
+                                            AppConfig.MAX_DARK_BRIGHTNESS_PERCENT.toFloat(),
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = activeAccent,
+                                            activeTrackColor = activeAccent,
+                                            inactiveTrackColor = palette.subtleControlFill,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. Asmo Shield (uBO-Compatible Ad Blocker)
+                item(key = "asmo_shield") {
+                    SettingsGroupCard(title = "ASMO SHIELD (AD BLOCKER)") {
+                        SettingsSwitchRow(
+                            title = "Asmo Shield",
+                            subtitle = "${shieldState.loadedRuleCount} uBO-style rules loaded · ${shieldState.totalBlockedCount} blocked total",
+                            checked = shieldState.enabled,
+                            activeAccent = activeAccent,
+                            onCheckedChange = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleShieldEnabled(it)
+                            },
+                        )
+
+                        SettingsDivider()
+
+                        SettingsNavRow(
+                            icon = AsmoIcons.Shield,
+                            label = "Paused Websites",
+                            trailing = if (shieldState.pausedDomains.isEmpty()) {
+                                "None"
+                            } else {
+                                "${shieldState.pausedDomains.size} sites"
+                            },
+                            onClick = { showPausedSitesDialog = true },
+                        )
+                    }
+                }
+
+                // 4. Bottom Bar Layout & Display Scale
+                item(key = "bottom_bar_layout") {
+                    SettingsGroupCard(title = "BOTTOM BAR & DISPLAY") {
+                        BottomBarViewportMode.entries.forEach { mode ->
+                            val selected = preferences.viewportMode == mode
+                            SettingsRadioRow(
+                                title = if (mode == BottomBarViewportMode.SMART_FLOATING) {
+                                    "${mode.title} (Default)"
+                                } else {
+                                    mode.title
+                                },
+                                subtitle = mode.description,
+                                selected = selected,
+                                activeAccent = activeAccent,
+                                onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onSelectViewportMode(mode)
-                                }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                },
+                            )
+                        }
+
+                        SettingsDivider()
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .clip(CircleShape)
-                                    .border(
-                                        BorderStroke(
-                                            width = if (selected) 6.dp else 1.6.dp,
-                                            color = if (selected) activeAccent else palette.secondaryText,
-                                        ),
-                                        CircleShape,
-                                    ),
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (mode == BottomBarViewportMode.SAFE_VIEWPORT) {
-                                        "${mode.title} (Default)"
-                                    } else {
-                                        mode.title
-                                    },
+                                    text = "Page Text Size",
                                     fontFamily = GeistFontFamily,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 15.sp,
                                     color = palette.primaryText,
                                 )
                                 Text(
-                                    text = mode.description,
+                                    text = "Adjust webpage text zoom on loaded pages",
                                     fontFamily = GeistFontFamily,
                                     fontSize = 12.sp,
                                     color = palette.secondaryText,
                                 )
                             }
+                            PercentStepperPill(
+                                percent = preferences.pageTextSizePercent,
+                                minPercent = AppConfig.MIN_TEXT_SIZE_PERCENT,
+                                maxPercent = AppConfig.MAX_TEXT_SIZE_PERCENT,
+                                stepPercent = AppConfig.TEXT_SIZE_STEP_PERCENT,
+                                defaultPercent = AppConfig.DEFAULT_TEXT_SIZE_PERCENT,
+                                onChangePercent = { next ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onChangePageTextSize(next)
+                                },
+                            )
                         }
-                        if (idx == 0) {
-                            Spacer(modifier = Modifier.height(4.dp))
+
+                        SettingsDivider()
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Desktop Site Default Scale",
+                                    fontFamily = GeistFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 15.sp,
+                                    color = palette.primaryText,
+                                )
+                                Text(
+                                    text = "Applied when Desktop Site is enabled",
+                                    fontFamily = GeistFontFamily,
+                                    fontSize = 12.sp,
+                                    color = palette.secondaryText,
+                                )
+                            }
+                            PageScaleStepperPill(
+                                scalePercent = preferences.desktopDefaultScale,
+                                onChangeScale = { next ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onChangeDesktopDefaultScale(next)
+                                },
+                            )
                         }
                     }
                 }
-            }
 
-            // Section 2: Desktop Site Default Scale
-            item {
-                SettingsGroupCard(title = "DESKTOP SITE DEFAULT SCALE") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Default Zoom Scale",
-                                fontFamily = GeistFontFamily,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 15.sp,
-                                color = palette.primaryText,
-                            )
-                            Text(
-                                text = "Applied automatically when Desktop Site is enabled.",
-                                fontFamily = GeistFontFamily,
-                                fontSize = 12.sp,
-                                color = palette.secondaryText,
+                // 5. Privacy & Web Controls
+                item(key = "privacy_controls") {
+                    SettingsGroupCard(title = "PRIVACY & WEB CONTROLS") {
+                        SettingsSwitchRow(
+                            title = "Block Pop-ups",
+                            subtitle = "Prevent pages from opening unsolicited pop-up windows",
+                            checked = preferences.blockPopups,
+                            activeAccent = activeAccent,
+                            onCheckedChange = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleBlockPopups(it)
+                            },
+                        )
+
+                        SettingsDivider()
+
+                        SettingsSwitchRow(
+                            title = "Enable JavaScript",
+                            subtitle = "Allow websites to run interactive scripts (WPE CSP bridge)",
+                            checked = preferences.enableJavaScript,
+                            activeAccent = activeAccent,
+                            onCheckedChange = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleEnableJavaScript(it)
+                            },
+                        )
+
+                        SettingsDivider()
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { showClearDataDialog = true }
+                                .padding(horizontal = 10.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Clear Browsing Data",
+                                    fontFamily = GeistFontFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 15.sp,
+                                    color = Color(0xFFEF4444),
+                                )
+                                Text(
+                                    text = "Remove cookies and cached web session state",
+                                    fontFamily = GeistFontFamily,
+                                    fontSize = 12.sp,
+                                    color = palette.secondaryText,
+                                )
+                            }
+                            Icon(
+                                imageVector = AsmoIcons.ChevronRight,
+                                contentDescription = null,
+                                tint = palette.secondaryText,
+                                modifier = Modifier.size(16.dp),
                             )
                         }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        PageScaleStepperPill(
-                            scalePercent = preferences.desktopDefaultScale,
-                            onChangeScale = { next ->
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onChangeDesktopDefaultScale(next)
-                            },
+                    }
+                }
+
+                // 6. Workspace Shortcuts
+                item(key = "workspace") {
+                    SettingsGroupCard(title = "WORKSPACE") {
+                        SettingsNavRow(
+                            icon = AsmoIcons.Globe,
+                            label = "Profiles",
+                            trailing = "$profileCount profiles",
+                            onClick = onOpenManageProfiles,
+                        )
+                        SettingsDivider()
+                        SettingsNavRow(
+                            icon = AsmoIcons.BookmarksList,
+                            label = "Bookmarks",
+                            trailing = "${preferences.bookmarks.size}",
+                            onClick = onOpenBookmarks,
                         )
                     }
                 }
-            }
 
-            // Section 3: Profiles & Bookmarks
-            item {
-                SettingsGroupCard(title = "LIBRARY & PROFILES") {
-                    SettingsNavRow(
-                        icon = AsmoIcons.ProfilesGrid,
-                        label = "Profiles",
-                        trailing = "$profileCount",
-                        onClick = onOpenManageProfiles,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp)
-                            .height(0.75.dp)
-                            .background(palette.hairlineDivider),
-                    )
-                    SettingsNavRow(
-                        icon = AsmoIcons.BookmarksList,
-                        label = "Bookmarks",
-                        trailing = "${preferences.bookmarks.size}",
-                        onClick = onOpenBookmarks,
-                    )
-                }
-            }
-
-            // Section 4: Updates & About
-            item {
-                SettingsGroupCard(title = "UPDATES & ABOUT") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Asmo v${BuildConfig.VERSION_NAME}",
-                                fontFamily = GeistFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 15.sp,
-                                color = palette.primaryText,
-                            )
-                            Text(
-                                text = "Engine: WPE WebKit 0.3.3",
-                                fontFamily = GeistFontFamily,
-                                fontSize = 12.sp,
-                                color = palette.secondaryText,
-                            )
-                        }
+                // 7. Updates & About
+                item(key = "updates_about") {
+                    SettingsGroupCard(title = "UPDATES & ABOUT") {
+                        SettingsInfoRow(label = "Asmo Version", value = BuildConfig.VERSION_NAME)
+                        SettingsDivider()
+                        SettingsInfoRow(label = "Rendering Engine", value = "WPE WebKit 0.3.3")
+                        SettingsDivider()
                         LucentCapsule(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onCheckForUpdates()
-                            },
-                            fillColorOverride = activeAccent,
-                            borderColorOverride = Color.Transparent,
-                            modifier = Modifier.height(40.dp),
+                            onClick = onCheckForUpdates,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
                         ) {
-                            Text(
-                                text = "Check for Updates",
-                                fontFamily = GeistFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                            )
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "Check for Updates",
+                                    fontFamily = GeistFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 15.sp,
+                                    color = activeAccent,
+                                )
+                            }
                         }
                     }
                 }
             }
+        }
+
+        // Paused Shield Websites Modal
+        AnimatedVisibility(
+            visible = showPausedSitesDialog,
+            enter = fadeIn(LucentMotion.snappySpring()),
+            exit = fadeOut(LucentMotion.snappySpring()),
+        ) {
+            PausedShieldSitesDialog(
+                pausedDomains = shieldState.pausedDomains.sorted(),
+                activeAccent = activeAccent,
+                onRemoveDomain = onRemovePausedShieldDomain,
+                onClearAll = onClearPausedShieldDomains,
+                onDismiss = { showPausedSitesDialog = false },
+            )
+        }
+
+        // Clear Browsing Data Confirmation Modal
+        AnimatedVisibility(
+            visible = showClearDataDialog,
+            enter = fadeIn(LucentMotion.snappySpring()),
+            exit = fadeOut(LucentMotion.snappySpring()),
+        ) {
+            ClearBrowsingDataDialog(
+                activeAccent = activeAccent,
+                onConfirm = { closeTabs ->
+                    showClearDataDialog = false
+                    onClearBrowsingData(closeTabs)
+                },
+                onDismiss = { showClearDataDialog = false },
+            )
         }
     }
 }
@@ -321,7 +605,7 @@ fun SettingsScreen(
 @Composable
 private fun SettingsGroupCard(
     title: String,
-    content: @Composable () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LocalLucentPalette.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -329,23 +613,144 @@ private fun SettingsGroupCard(
             text = title,
             fontFamily = GeistFontFamily,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 11.sp,
-            letterSpacing = 0.8.sp,
+            fontSize = 12.sp,
+            letterSpacing = 0.6.sp,
             color = palette.secondaryText,
-            modifier = Modifier.padding(horizontal = 10.dp),
+            modifier = Modifier.padding(start = 10.dp),
         )
-        LucentDialogSurface(
-            modifier = Modifier.fillMaxWidth(),
-            elevation = 12.dp,
-        ) {
+        LucentDialogSurface {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(14.dp),
-            ) {
-                content()
-            }
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                content = content,
+            )
         }
+    }
+}
+
+@Composable
+private fun SettingsRadioRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    activeAccent: Color,
+    onClick: () -> Unit,
+) {
+    val palette = LocalLucentPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (selected) activeAccent.copy(alpha = 0.14f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clip(CircleShape)
+                .border(
+                    BorderStroke(
+                        width = if (selected) 6.dp else 1.6.dp,
+                        color = if (selected) activeAccent else palette.secondaryText,
+                    ),
+                    CircleShape,
+                ),
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontFamily = GeistFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                color = palette.primaryText,
+            )
+            Text(
+                text = subtitle,
+                fontFamily = GeistFontFamily,
+                fontSize = 12.sp,
+                color = palette.secondaryText,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    activeAccent: Color,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val palette = LocalLucentPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontFamily = GeistFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                color = palette.primaryText,
+            )
+            Text(
+                text = subtitle,
+                fontFamily = GeistFontFamily,
+                fontSize = 12.sp,
+                color = palette.secondaryText,
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = activeAccent,
+                uncheckedThumbColor = palette.secondaryText,
+                uncheckedTrackColor = palette.subtleControlFill,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun SettingsInfoRow(
+    label: String,
+    value: String,
+) {
+    val palette = LocalLucentPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            fontFamily = GeistFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 15.sp,
+            color = palette.primaryText,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = value,
+            fontFamily = GeistFontFamily,
+            fontSize = 14.sp,
+            color = palette.secondaryText,
+        )
     }
 }
 
@@ -362,7 +767,7 @@ private fun SettingsNavRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 12.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -397,14 +802,277 @@ private fun SettingsNavRow(
 }
 
 @Composable
+private fun SettingsDivider() {
+    val palette = LocalLucentPalette.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(0.75.dp)
+            .background(palette.hairlineDivider),
+    )
+}
+
+@Composable
+private fun PausedShieldSitesDialog(
+    pausedDomains: List<String>,
+    activeAccent: Color,
+    onRemoveDomain: (String) -> Unit,
+    onClearAll: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalLucentPalette.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.popoverScrim)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            )
+            .padding(horizontal = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        LucentDialogSurface(
+            modifier = Modifier
+                .widthIn(max = 380.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "Paused Websites",
+                    fontFamily = GeistFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 18.sp,
+                    color = palette.primaryText,
+                )
+                if (pausedDomains.isEmpty()) {
+                    Text(
+                        text = "No websites have Asmo Shield paused right now.",
+                        fontFamily = GeistFontFamily,
+                        fontSize = 14.sp,
+                        color = palette.secondaryText,
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        pausedDomains.forEach { domain ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(palette.subtleControlFill)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = domain,
+                                    fontFamily = GeistFontFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 14.sp,
+                                    color = palette.primaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { onRemoveDomain(domain) }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text(
+                                        text = "Resume",
+                                        fontFamily = GeistFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                        color = activeAccent,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (pausedDomains.isNotEmpty()) {
+                        LucentCapsule(
+                            onClick = onClearAll,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp),
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "Resume All",
+                                    fontFamily = GeistFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    color = activeAccent,
+                                )
+                            }
+                        }
+                    }
+                    LucentCapsule(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Done",
+                                fontFamily = GeistFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                color = palette.primaryText,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClearBrowsingDataDialog(
+    activeAccent: Color,
+    onConfirm: (closeOpenTabs: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalLucentPalette.current
+    var closeTabsToo by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.popoverScrim)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            )
+            .padding(horizontal = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        LucentDialogSurface(
+            modifier = Modifier
+                .widthIn(max = 380.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text(
+                    text = "Clear Browsing Data",
+                    fontFamily = GeistFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 18.sp,
+                    color = palette.primaryText,
+                )
+                Text(
+                    text = "Clears cookies and site session data across WPE WebKit. Bookmarks and profiles remain saved.",
+                    fontFamily = GeistFontFamily,
+                    fontSize = 13.5.sp,
+                    color = palette.secondaryText,
+                )
+                SettingsSwitchRow(
+                    title = "Close Open Tabs",
+                    subtitle = "Also reset all open tabs in the active space",
+                    checked = closeTabsToo,
+                    activeAccent = activeAccent,
+                    onCheckedChange = { closeTabsToo = it },
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    LucentCapsule(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Cancel",
+                                fontFamily = GeistFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 14.sp,
+                                color = palette.primaryText,
+                            )
+                        }
+                    }
+                    LucentCapsule(
+                        onClick = { onConfirm(closeTabsToo) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Clear Data",
+                                fontFamily = GeistFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                color = Color(0xFFEF4444),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun PageScaleStepperPill(
     scalePercent: Int,
     onChangeScale: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    PercentStepperPill(
+        percent = scalePercent,
+        minPercent = AppConfig.MIN_PAGE_SCALE_PERCENT,
+        maxPercent = AppConfig.MAX_PAGE_SCALE_PERCENT,
+        stepPercent = AppConfig.PAGE_SCALE_STEP_PERCENT,
+        defaultPercent = AppConfig.DEFAULT_PAGE_SCALE_PERCENT,
+        onChangePercent = onChangeScale,
+        modifier = modifier,
+    )
+}
+
+@Composable
+fun PercentStepperPill(
+    percent: Int,
+    minPercent: Int,
+    maxPercent: Int,
+    stepPercent: Int,
+    defaultPercent: Int,
+    onChangePercent: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val palette = LocalLucentPalette.current
-    val canDecrease = scalePercent > AppConfig.MIN_PAGE_SCALE_PERCENT
-    val canIncrease = scalePercent < AppConfig.MAX_PAGE_SCALE_PERCENT
+    val canDecrease = percent > minPercent
+    val canIncrease = percent < maxPercent
 
     Row(
         modifier = modifier
@@ -419,13 +1087,13 @@ fun PageScaleStepperPill(
                 .size(30.dp)
                 .clip(CircleShape)
                 .clickable(enabled = canDecrease) {
-                    onChangeScale(scalePercent - AppConfig.PAGE_SCALE_STEP_PERCENT)
+                    onChangePercent(percent - stepPercent)
                 },
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = AsmoIcons.Minus,
-                contentDescription = "Decrease scale",
+                contentDescription = "Decrease",
                 tint = palette.primaryText.copy(alpha = if (canDecrease) 1f else 0.30f),
                 modifier = Modifier.size(16.dp),
             )
@@ -434,12 +1102,12 @@ fun PageScaleStepperPill(
         Box(
             modifier = Modifier
                 .clip(CircleShape)
-                .clickable { onChangeScale(AppConfig.DEFAULT_PAGE_SCALE_PERCENT) }
+                .clickable { onChangePercent(defaultPercent) }
                 .padding(horizontal = 8.dp, vertical = 4.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "${scalePercent}%",
+                text = "${percent}%",
                 fontFamily = GeistFontFamily,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 13.sp,
@@ -452,13 +1120,13 @@ fun PageScaleStepperPill(
                 .size(30.dp)
                 .clip(CircleShape)
                 .clickable(enabled = canIncrease) {
-                    onChangeScale(scalePercent + AppConfig.PAGE_SCALE_STEP_PERCENT)
+                    onChangePercent(percent + stepPercent)
                 },
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = AsmoIcons.Plus,
-                contentDescription = "Increase scale",
+                contentDescription = "Increase",
                 tint = palette.primaryText.copy(alpha = if (canIncrease) 1f else 0.30f),
                 modifier = Modifier.size(16.dp),
             )

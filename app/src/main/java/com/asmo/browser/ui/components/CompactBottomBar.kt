@@ -3,6 +3,7 @@ package com.asmo.browser.ui.components
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -138,13 +139,18 @@ fun CompactBottomBar(
     modifier: Modifier = Modifier,
 ) {
     val isEditing = mode == BottomBarMode.EDITING_URL
+    val bottomMarginDp by animateDpAsState(
+        targetValue = if (mode == BottomBarMode.COLLAPSED_PILL) 5.dp else 16.dp,
+        animationSpec = LucentMotion.collapseSpring(),
+        label = "bottomBarMarginDp",
+    )
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .then(if (isEditing) Modifier.imePadding() else Modifier)
-            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 8.dp),
+            .padding(start = 16.dp, end = 16.dp, bottom = bottomMarginDp, top = 8.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
         AnimatedContent(

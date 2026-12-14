@@ -36,7 +36,7 @@ import kotlin.math.roundToInt
 
 @Immutable
 data class LucentOpticalStyle(
-    val blurRadius: Dp = 22.dp,
+    val blurRadius: Dp = 24.dp,
     val cornerRadius: Dp = 28.dp,
     val isCapsule: Boolean = true,
     val refractionStrengthDp: Dp = 6.dp,
@@ -49,7 +49,7 @@ fun rememberLucentBackdropState(): LucentBackdropState = remember { LucentBackdr
 @Stable
 class LucentBackdropState {
     private val mainHandler = Handler(Looper.getMainLooper())
-    internal val sources = mutableListOf<LucentBackdropSource>()
+    private val _sources = mutableListOf<LucentBackdropSource>()
     private val consumers = mutableSetOf<LucentOpticalEffectNode>()
     private var flushScheduled = false
 
@@ -57,16 +57,18 @@ class LucentBackdropState {
     internal var contentVersion: Long = 0L
         private set
 
+    internal fun sourcesSnapshot(): List<LucentBackdropSource> = _sources.toList()
+
     internal fun addSource(source: LucentBackdropSource) {
-        if (source !in sources) {
-            sources += source
-            sources.sortBy { it.zIndex }
+        if (source !in _sources) {
+            _sources += source
         }
+        _sources.sortBy { it.zIndex }
         notifySourceUpdated()
     }
 
     internal fun removeSource(source: LucentBackdropSource) {
-        if (sources.remove(source)) {
+        if (_sources.remove(source)) {
             notifySourceUpdated()
         }
     }
@@ -103,6 +105,9 @@ internal class LucentBackdropSource(
     var coordinates: LayoutCoordinates? = null
     var positionOnScreen: Offset = Offset.Zero
     var intSize: IntSize = IntSize.Zero
+
+    @Volatile
+    var isCurrentlyRecording: Boolean = false
 }
 
 fun Modifier.lucentBackdropSource(
@@ -148,6 +153,7 @@ private class LucentBackdropSourceNode(
     }
 
     override fun onDetach() {
+        source.isCurrentlyRecording = false
         state.removeSource(source)
         releaseLayer()
         source.coordinates = null
@@ -177,7 +183,7 @@ private class LucentBackdropSourceNode(
     override fun ContentDrawScope.draw() {
         val intWidth = size.width.roundToInt()
         val intHeight = size.height.roundToInt()
-        if (intWidth <= 0 || intHeight <= 0) {
+        if (intWidth <= 0 || intHeight <= 0 || source.isCurrentlyRecording) {
             if (drawToScreen) drawContent()
             return
         }
@@ -195,9 +201,15 @@ private class LucentBackdropSourceNode(
             source.positionOnScreen = coords.positionOnScreen()
         }
 
-        layer.record(size = targetSize) {
-            this@draw.drawContent()
+        source.isCurrentlyRecording = true
+        try {
+            layer.record(size = targetSize) {
+                this@draw.drawContent()
+            }
+        } finally {
+            source.isCurrentlyRecording = false
         }
+
         if (drawToScreen) {
             drawLayer(layer)
         }
@@ -276,11 +288,13 @@ internal class LucentOpticalEffectNode(
     override fun ContentDrawScope.draw() {
         lastRenderedVersion = state.contentVersion
 
-        val activeSources = state.sources
+        val activeSources = state.sourcesSnapshot()
         if (activeSources.isNotEmpty() && size.width >= 1f && size.height >= 1f) {
             val myCoords = requireLayoutCoordinates()
             if (myCoords.isAttached) {
-                drawRefractedBackdrop(myCoords, activeSources)
+                runCatching {
+                    drawRefractedBackdrop(myCoords, activeSources)
+                }
             }
         }
 
@@ -323,15 +337,19 @@ internal class LucentOpticalEffectNode(
         layer.record(size = intSize) {
             for (i in activeSources.indices) {
                 val src = activeSources[i]
+                // Never sample a RenderNode layer currently mid-recording (prevents RenderNode recursion crashes)
+                if (src.isCurrentlyRecording) continue
                 val srcLayer = src.layer ?: continue
                 if (srcLayer.isReleased) continue
+                if (src.intSize.width <= 0 || src.intSize.height <= 0) continue
+
                 val srcScreenPos = src.coordinates
                     ?.takeIf { it.isAttached }
                     ?.positionOnScreen()
                     ?: src.positionOnScreen
                 val localOffset = myCoords.screenToLocal(srcScreenPos)
                 if (!localOffset.x.isFinite() || !localOffset.y.isFinite()) continue
-                // Skip sources completely outside consumer bounds
+
                 val srcRight = localOffset.x + src.intSize.width
                 val srcBottom = localOffset.y + src.intSize.height
                 if (srcRight <= 0f || srcBottom <= 0f || localOffset.x >= size.width || localOffset.y >= size.height) {

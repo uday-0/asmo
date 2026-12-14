@@ -6,8 +6,11 @@ import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
 import android.view.SurfaceView
+import android.view.View
 import android.view.ViewGroup
 import com.asmo.browser.config.AppConfig
+import com.asmo.browser.shield.AsmoShieldInjector
+import com.asmo.browser.shield.ShieldRuleRepository
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,8 +20,22 @@ import org.wpewebkit.wpeview.WPEChromeClient
 import org.wpewebkit.wpeview.WPEView
 import org.wpewebkit.wpeview.WPEViewClient
 
+data class WebPageRuntimePolicy(
+    val searchEngine: SearchEngine = SearchEngine.GOOGLE,
+    val viewportMode: BottomBarViewportMode = BottomBarViewportMode.SMART_FLOATING,
+    val darkModeForWebsites: Boolean = false,
+    val useWebsiteDarkTheme: Boolean = true,
+    val webDarkBrightnessPercent: Int = AppConfig.DEFAULT_DARK_BRIGHTNESS_PERCENT,
+    val pageTextSizePercent: Int = AppConfig.DEFAULT_TEXT_SIZE_PERCENT,
+    val blockPopups: Boolean = true,
+    val enableJavaScript: Boolean = true,
+    val footerLiftCssPx: Int = 82,
+    val footerScrollPadCssPx: Int = 92,
+)
+
 class BrowserController(
     initialUrl: String = "",
+    private val shieldRepository: ShieldRuleRepository? = null,
 ) {
     private val startsAtHome = initialUrl.isBlank()
     private val _state = MutableStateFlow(
@@ -36,15 +53,19 @@ class BrowserController(
     private var hasEngineNavigationState = false
     private var isPreviewInFlight = false
     private var isBackdropStripInFlight = false
+    private var navGeneration = 0
+    private var isDestroyed = false
+    private var runtimePolicy = WebPageRuntimePolicy()
 
     var onPageVisualReady: (() -> Unit)? = null
     var onBackdropSampleRequested: (() -> Unit)? = null
+    var onShieldBlockedDelta: ((Long) -> Unit)? = null
 
     val attachedView: WPEView?
         get() = wpeView
 
     fun attach(view: WPEView) {
-        if (wpeView === view) return
+        if (isDestroyed || wpeView === view) return
 
         wpeView = view
         hasEngineNavigationState = false
@@ -54,7 +75,7 @@ class BrowserController(
 
         (view as? AsmoWebView)?.let { asmoView ->
             asmoView.onScrollDirectionChanged = { direction ->
-                if (!_state.value.isHomeScreen) {
+                if (!isDestroyed && wpeView === view && !_state.value.isHomeScreen) {
                     _state.update { current ->
                         current.copy(
                             scrollDirection = direction,
@@ -64,12 +85,13 @@ class BrowserController(
                 }
             }
             asmoView.onBackdropSampleTick = {
-                if (!_state.value.isHomeScreen) {
+                if (!isDestroyed && wpeView === view && !_state.value.isHomeScreen) {
                     onBackdropSampleRequested?.invoke()
                 }
             }
             asmoView.onScrollIdle = {
-                if (!_state.value.isHomeScreen) {
+                if (!isDestroyed && wpeView === view && !_state.value.isHomeScreen) {
+                    pollBlockedAdsCount(view)
                     onBackdropSampleRequested?.invoke()
                     onPageVisualReady?.invoke()
                 }
@@ -79,7 +101,7 @@ class BrowserController(
         view.setWPEViewClient(
             object : WPEViewClient() {
                 override fun onPageStarted(view: WPEView, url: String) {
-                    if (_state.value.isHomeScreen) return
+                    if (isDestroyed || wpeView !== view || _state.value.isHomeScreen) return
                     val activeUrl = resolveActiveUrl(view, url)
                     _state.update { current ->
                         current.copy(
@@ -90,32 +112,55 @@ class BrowserController(
                             canGoForward = if (hasEngineNavigationState) view.canGoForward() else false,
                             scrollDirection = WebScrollDirection.UP,
                             scrollEventSeq = current.scrollEventSeq + 1,
+                            blockedAdsCount = 0,
                         )
                     }
+                    applyShieldRules(view, activeUrl)
                 }
 
                 override fun onPageFinished(view: WPEView, url: String) {
-                    if (_state.value.isHomeScreen) return
+                    if (isDestroyed || wpeView !== view || _state.value.isHomeScreen) return
                     (view as? AsmoWebView)?.onPageFinished()
-                    applyCurrentPageScale(view)
-                    val activeUrl = resolveActiveUrl(view, url)
+                    val activeUrl = resolveActiveUrl(view, url) ?: _state.value.currentUrl
+                    applyVisualAndLayoutPolicies(view)
+                    applyShieldRules(view, activeUrl)
                     _state.update { current ->
                         current.copy(
-                            currentUrl = activeUrl ?: current.currentUrl,
+                            currentUrl = activeUrl.ifBlank { current.currentUrl },
                             isLoading = false,
                             progress = 100,
                             canGoBack = true,
                             canGoForward = if (hasEngineNavigationState) view.canGoForward() else false,
                         )
                     }
+                    val scheduledGen = navGeneration
                     mainHandler.postDelayed(
                         {
-                            if (!_state.value.isHomeScreen && wpeView === view) {
+                            if (!isDestroyed &&
+                                scheduledGen == navGeneration &&
+                                wpeView === view &&
+                                view.isAttachedToWindow &&
+                                !_state.value.isHomeScreen
+                            ) {
                                 onBackdropSampleRequested?.invoke()
                                 onPageVisualReady?.invoke()
                             }
                         },
                         160L,
+                    )
+                    mainHandler.postDelayed(
+                        {
+                            if (!isDestroyed &&
+                                scheduledGen == navGeneration &&
+                                wpeView === view &&
+                                view.isAttachedToWindow &&
+                                !_state.value.isHomeScreen
+                            ) {
+                                applyVisualAndLayoutPolicies(view)
+                                applyShieldRules(view, _state.value.currentUrl)
+                            }
+                        },
+                        480L,
                     )
                 }
             },
@@ -124,7 +169,7 @@ class BrowserController(
         view.setWPEChromeClient(
             object : WPEChromeClient {
                 override fun onProgressChanged(view: WPEView, progress: Int) {
-                    if (_state.value.isHomeScreen) return
+                    if (isDestroyed || wpeView !== view || _state.value.isHomeScreen) return
                     val clamped = progress.coerceIn(0, 100)
                     _state.update { current ->
                         current.copy(
@@ -135,7 +180,7 @@ class BrowserController(
                 }
 
                 override fun onReceivedTitle(view: WPEView, title: String) {
-                    if (_state.value.isHomeScreen) return
+                    if (isDestroyed || wpeView !== view || _state.value.isHomeScreen) return
                     hasEngineNavigationState = true
                     val activeUrl = resolveActiveUrl(view, null)
                     _state.update { current ->
@@ -157,6 +202,8 @@ class BrowserController(
     }
 
     fun detach(view: WPEView) {
+        navGeneration++
+        mainHandler.removeCallbacksAndMessages(null)
         (view as? AsmoWebView)?.let {
             it.onScrollDirectionChanged = null
             it.onBackdropSampleTick = null
@@ -165,20 +212,51 @@ class BrowserController(
         if (wpeView === view) {
             wpeView = null
         }
-        view.destroy()
+        runCatching { view.destroy() }
+    }
+
+    fun updateRuntimePolicy(
+        policy: WebPageRuntimePolicy,
+        reapplyShield: Boolean = false,
+    ) {
+        runtimePolicy = policy
+        val view = wpeView ?: return
+        if (isDestroyed || _state.value.isHomeScreen) return
+        applyVisualAndLayoutPolicies(view)
+        if (reapplyShield) {
+            applyShieldRules(view, _state.value.currentUrl)
+        }
+    }
+
+    fun updateFooterLift(barLiftCssPx: Int, scrollPadCssPx: Int) {
+        runtimePolicy = runtimePolicy.copy(
+            footerLiftCssPx = barLiftCssPx,
+            footerScrollPadCssPx = scrollPadCssPx,
+        )
+        val view = wpeView ?: return
+        if (isDestroyed || _state.value.isHomeScreen) return
+        val script = if (runtimePolicy.viewportMode == BottomBarViewportMode.SMART_FLOATING) {
+            WebPageJsScripts.buildSmartFooterLiftCall(barLiftCssPx, scrollPadCssPx)
+        } else {
+            WebPageJsScripts.CLEAR_SMART_FOOTER_LIFT_CALL
+        }
+        safeEvalJs(view, script)
     }
 
     fun loadInput(input: String) {
-        val resolvedUrl = UrlResolver.resolve(input) ?: return
+        val resolvedUrl = UrlResolver.resolve(input, runtimePolicy.searchEngine) ?: return
         loadUrl(resolvedUrl)
     }
 
     fun loadUrl(url: String) {
+        if (isDestroyed) return
         val isBlank = url.isBlank() || url.equals("about:blank", ignoreCase = true)
         if (isBlank) {
             returnToHomeScreen()
             return
         }
+        navGeneration++
+        mainHandler.removeCallbacksAndMessages(null)
         (wpeView as? AsmoWebView)?.resetVisualZoom()
         _state.update { current ->
             current.copy(
@@ -190,6 +268,7 @@ class BrowserController(
                 canGoBack = true,
                 scrollDirection = WebScrollDirection.UP,
                 scrollEventSeq = current.scrollEventSeq + 1,
+                blockedAdsCount = 0,
             )
         }
         wpeView?.loadUrl(url)
@@ -226,11 +305,15 @@ class BrowserController(
     }
 
     fun returnToHomeScreen() {
+        navGeneration++
+        mainHandler.removeCallbacksAndMessages(null)
         hasEngineNavigationState = false
         (wpeView as? AsmoWebView)?.resetVisualZoom()
         wpeView?.let { view ->
-            view.stopLoading()
-            view.loadUrl("about:blank")
+            runCatching {
+                view.stopLoading()
+                view.loadUrl("about:blank")
+            }
         }
         _state.update { current ->
             current.copy(
@@ -243,6 +326,7 @@ class BrowserController(
                 isHomeScreen = true,
                 scrollDirection = WebScrollDirection.NONE,
                 scrollEventSeq = current.scrollEventSeq + 1,
+                blockedAdsCount = 0,
             )
         }
     }
@@ -266,11 +350,17 @@ class BrowserController(
         val clamped = AppConfig.clampPageScalePercent(scalePercent)
         _state.update { it.copy(pageScalePercent = clamped) }
         val view = wpeView ?: return
-        if (!_state.value.isHomeScreen) {
+        if (!isDestroyed && !_state.value.isHomeScreen) {
             applyCurrentPageScale(view)
+            val scheduledGen = navGeneration
             mainHandler.postDelayed(
                 {
-                    if (wpeView === view && !_state.value.isHomeScreen) {
+                    if (!isDestroyed &&
+                        scheduledGen == navGeneration &&
+                        wpeView === view &&
+                        view.isAttachedToWindow &&
+                        !_state.value.isHomeScreen
+                    ) {
                         onBackdropSampleRequested?.invoke()
                         onPageVisualReady?.invoke()
                     }
@@ -281,7 +371,7 @@ class BrowserController(
     }
 
     fun capturePreview(maxWidthPx: Int = 440, onCaptured: (Bitmap?) -> Unit) {
-        if (_state.value.isHomeScreen || isPreviewInFlight) {
+        if (isDestroyed || _state.value.isHomeScreen || isPreviewInFlight) {
             onCaptured(null)
             return
         }
@@ -289,7 +379,15 @@ class BrowserController(
             onCaptured(null)
             return
         }
+        if (!view.isAttachedToWindow || view.windowVisibility != View.VISIBLE) {
+            onCaptured(null)
+            return
+        }
         val surfaceView = findSurfaceView(view) ?: run {
+            onCaptured(null)
+            return
+        }
+        if (!surfaceView.isAttachedToWindow || surfaceView.windowVisibility != View.VISIBLE) {
             onCaptured(null)
             return
         }
@@ -309,6 +407,7 @@ class BrowserController(
             return
         }
 
+        val copyGen = navGeneration
         isPreviewInFlight = true
         try {
             PixelCopy.request(
@@ -316,10 +415,18 @@ class BrowserController(
                 bitmap,
                 { copyResult ->
                     isPreviewInFlight = false
-                    if (copyResult == PixelCopy.SUCCESS) {
+                    val validCopy = copyResult == PixelCopy.SUCCESS &&
+                        !isDestroyed &&
+                        copyGen == navGeneration &&
+                        wpeView === view &&
+                        surfaceView.isAttachedToWindow &&
+                        !bitmap.isRecycled
+                    if (validCopy) {
                         onCaptured(bitmap)
                     } else {
-                        bitmap.recycle()
+                        if (!bitmap.isRecycled) {
+                            bitmap.recycle()
+                        }
                         onCaptured(null)
                     }
                 },
@@ -327,13 +434,15 @@ class BrowserController(
             )
         } catch (_: Throwable) {
             isPreviewInFlight = false
-            bitmap.recycle()
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
             onCaptured(null)
         }
     }
 
     fun captureBottomBackdropStrip(stripHeightPx: Int, onCaptured: (Bitmap?) -> Unit) {
-        if (_state.value.isHomeScreen || isBackdropStripInFlight) {
+        if (isDestroyed || _state.value.isHomeScreen || isBackdropStripInFlight) {
             onCaptured(null)
             return
         }
@@ -341,7 +450,15 @@ class BrowserController(
             onCaptured(null)
             return
         }
+        if (!view.isAttachedToWindow || view.windowVisibility != View.VISIBLE) {
+            onCaptured(null)
+            return
+        }
         val surfaceView = findSurfaceView(view) ?: run {
+            onCaptured(null)
+            return
+        }
+        if (!surfaceView.isAttachedToWindow || surfaceView.windowVisibility != View.VISIBLE) {
             onCaptured(null)
             return
         }
@@ -370,6 +487,7 @@ class BrowserController(
             return
         }
 
+        val copyGen = navGeneration
         isBackdropStripInFlight = true
         try {
             PixelCopy.request(
@@ -378,10 +496,18 @@ class BrowserController(
                 bitmap,
                 { copyResult ->
                     isBackdropStripInFlight = false
-                    if (copyResult == PixelCopy.SUCCESS) {
+                    val validCopy = copyResult == PixelCopy.SUCCESS &&
+                        !isDestroyed &&
+                        copyGen == navGeneration &&
+                        wpeView === view &&
+                        surfaceView.isAttachedToWindow &&
+                        !bitmap.isRecycled
+                    if (validCopy) {
                         onCaptured(bitmap)
                     } else {
-                        bitmap.recycle()
+                        if (!bitmap.isRecycled) {
+                            bitmap.recycle()
+                        }
                         onCaptured(null)
                     }
                 },
@@ -389,20 +515,27 @@ class BrowserController(
             )
         } catch (_: Throwable) {
             isBackdropStripInFlight = false
-            bitmap.recycle()
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
             onCaptured(null)
         }
     }
 
     fun destroy() {
+        if (isDestroyed) return
+        isDestroyed = true
+        navGeneration++
+        mainHandler.removeCallbacksAndMessages(null)
         onPageVisualReady = null
         onBackdropSampleRequested = null
+        onShieldBlockedDelta = null
         (wpeView as? AsmoWebView)?.let {
             it.onScrollDirectionChanged = null
             it.onBackdropSampleTick = null
             it.onScrollIdle = null
         }
-        wpeView?.destroy()
+        runCatching { wpeView?.destroy() }
         wpeView = null
     }
 
@@ -411,7 +544,81 @@ class BrowserController(
     }
 
     private fun applyCurrentPageScale(view: WPEView) {
-        view.evaluateJavascript(WebPageJsScripts.buildPageScaleCall(_state.value.pageScalePercent), null)
+        safeEvalJs(
+            view,
+            WebPageJsScripts.buildPageScaleCall(
+                scalePercent = _state.value.pageScalePercent,
+                textSizePercent = runtimePolicy.pageTextSizePercent,
+            ),
+        )
+    }
+
+    private fun applyVisualAndLayoutPolicies(view: WPEView) {
+        applyCurrentPageScale(view)
+        safeEvalJs(view, WebPageJsScripts.buildJavaScriptRuntimePolicyCall(runtimePolicy.enableJavaScript))
+        safeEvalJs(
+            view,
+            WebPageJsScripts.buildWebsiteDarkModeCall(
+                enabled = runtimePolicy.darkModeForWebsites,
+                respectSiteDarkTheme = runtimePolicy.useWebsiteDarkTheme,
+                brightnessPercent = runtimePolicy.webDarkBrightnessPercent,
+            ),
+        )
+        val liftScript = if (runtimePolicy.viewportMode == BottomBarViewportMode.SMART_FLOATING) {
+            WebPageJsScripts.buildSmartFooterLiftCall(
+                barLiftCssPx = runtimePolicy.footerLiftCssPx,
+                scrollPaddingCssPx = runtimePolicy.footerScrollPadCssPx,
+            )
+        } else {
+            WebPageJsScripts.CLEAR_SMART_FOOTER_LIFT_CALL
+        }
+        safeEvalJs(view, liftScript)
+    }
+
+    private fun applyShieldRules(view: WPEView, url: String?) {
+        val repo = shieldRepository ?: return
+        val shieldState = repo.state.value
+        val host = UrlResolver.extractRawHost(url.orEmpty())
+        val isPaused = shieldState.isDomainPaused(host)
+        val script = AsmoShieldInjector.buildShieldInjectionJs(
+            pageHost = host,
+            compiled = repo.compiledRules,
+            shieldEnabled = shieldState.enabled,
+            isSitePaused = isPaused,
+            blockPopups = runtimePolicy.blockPopups,
+        )
+        safeEvalJs(view, script)
+        pollBlockedAdsCount(view)
+    }
+
+    private fun pollBlockedAdsCount(view: WPEView) {
+        safeEvalJs(view, AsmoShieldInjector.READ_BLOCKED_DELTA_JS) { raw ->
+            val cleaned = raw?.trim()?.trim('"') ?: return@safeEvalJs
+            val parts = cleaned.split(':')
+            if (parts.size != 2) return@safeEvalJs
+            val total = parts[0].toIntOrNull() ?: return@safeEvalJs
+            val delta = parts[1].toLongOrNull() ?: 0L
+            _state.update { it.copy(blockedAdsCount = total) }
+            if (delta > 0L) {
+                onShieldBlockedDelta?.invoke(delta)
+            }
+        }
+    }
+
+    private fun safeEvalJs(view: WPEView, script: String, callback: ((String?) -> Unit)? = null) {
+        if (isDestroyed || wpeView !== view || !view.isAttachedToWindow) return
+        val asmo = view as? AsmoWebView
+        if (asmo != null) {
+            asmo.safeEvaluateJavascript(script, callback)
+        } else {
+            runCatching {
+                view.evaluateJavascript(script) { result ->
+                    if (!isDestroyed && wpeView === view) {
+                        callback?.invoke(result)
+                    }
+                }
+            }
+        }
     }
 
     private fun findSurfaceView(group: ViewGroup): SurfaceView? {

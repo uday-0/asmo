@@ -522,6 +522,28 @@ object AsmoIcons {
         }
     }
 
+    val Shield: ImageVector by lazy {
+        strokeIcon("AsmoShield") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 3f)
+                lineTo(19f, 6f)
+                verticalLineTo(11.5f)
+                curveTo(19f, 16.2f, 16f, 19.6f, 12f, 21f)
+                curveTo(8f, 19.6f, 5f, 16.2f, 5f, 11.5f)
+                verticalLineTo(6f)
+                close()
+                moveTo(9.5f, 12.2f)
+                lineTo(11.3f, 14f)
+                lineTo(14.8f, 10f)
+            }
+        }
+    }
+
     private inline fun strokeIcon(
         name: String,
         block: ImageVector.Builder.() -> Unit,

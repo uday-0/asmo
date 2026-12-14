@@ -20,8 +20,27 @@ object AppConfig {
     const val MAX_PAGE_SCALE_PERCENT = 200
     const val PAGE_SCALE_STEP_PERCENT = 10
 
+    const val DEFAULT_TEXT_SIZE_PERCENT = 100
+    const val MIN_TEXT_SIZE_PERCENT = 75
+    const val MAX_TEXT_SIZE_PERCENT = 150
+    const val TEXT_SIZE_STEP_PERCENT = 5
+
+    const val DEFAULT_DARK_BRIGHTNESS_PERCENT = 90
+    const val MIN_DARK_BRIGHTNESS_PERCENT = 50
+    const val MAX_DARK_BRIGHTNESS_PERCENT = 100
+    const val DARK_BRIGHTNESS_STEP_PERCENT = 5
+
     fun clampPageScalePercent(value: Int): Int {
         val stepped = ((value + (PAGE_SCALE_STEP_PERCENT / 2)) / PAGE_SCALE_STEP_PERCENT) * PAGE_SCALE_STEP_PERCENT
         return stepped.coerceIn(MIN_PAGE_SCALE_PERCENT, MAX_PAGE_SCALE_PERCENT)
+    }
+
+    fun clampTextSizePercent(value: Int): Int {
+        val stepped = ((value + (TEXT_SIZE_STEP_PERCENT / 2)) / TEXT_SIZE_STEP_PERCENT) * TEXT_SIZE_STEP_PERCENT
+        return stepped.coerceIn(MIN_TEXT_SIZE_PERCENT, MAX_TEXT_SIZE_PERCENT)
+    }
+
+    fun clampDarkBrightnessPercent(value: Int): Int {
+        return value.coerceIn(MIN_DARK_BRIGHTNESS_PERCENT, MAX_DARK_BRIGHTNESS_PERCENT)
     }
 }

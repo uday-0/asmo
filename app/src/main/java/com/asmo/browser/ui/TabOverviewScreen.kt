@@ -288,7 +288,6 @@ fun TabOverviewScreen(
                         ),
                         modifier = Modifier
                             .fillMaxSize()
-                            .then(if (backdropState != null) Modifier.lucentBackdropSource(backdropState, zIndex = 1f) else Modifier)
                             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                             .drawWithContent {
                                 drawContent()
@@ -783,7 +782,7 @@ private fun TabPreviewCard(
 
     val cardShape = RoundedCornerShape(24.dp)
     val imageBitmap = remember(tab.previewBitmap) {
-        tab.previewBitmap?.asImageBitmap()
+        tab.previewBitmap?.takeUnless { it.isRecycled }?.asImageBitmap()
     }
 
     Column(

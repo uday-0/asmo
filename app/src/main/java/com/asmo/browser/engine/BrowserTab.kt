@@ -2,6 +2,7 @@ package com.asmo.browser.engine
 
 import android.graphics.Bitmap
 import com.asmo.browser.config.AppConfig
+import com.asmo.browser.shield.ShieldState
 
 data class BrowserTab(
     val id: String,
@@ -19,6 +20,7 @@ data class BrowserTab(
     val isHomeScreen: Boolean = true,
     val scrollDirection: WebScrollDirection = WebScrollDirection.NONE,
     val scrollEventSeq: Int = 0,
+    val blockedAdsCount: Int = 0,
 )
 
 data class BrowserWorkspaceState(
@@ -30,6 +32,7 @@ data class BrowserWorkspaceState(
     val activeNormalTabIds: Map<String, String> = emptyMap(),
     val activePrivateTabId: String? = null,
     val preferences: BrowserPreferencesState = BrowserPreferencesState(),
+    val shieldState: ShieldState = ShieldState(),
 ) {
     val activeProfile: BrowserProfile
         get() = profiles.firstOrNull { it.id == activeProfileId }
@@ -74,4 +77,11 @@ data class BrowserWorkspaceState(
             if (tab.isHomeScreen || tab.url.isBlank()) return false
             return preferences.bookmarks.any { it.url == tab.url }
         }
+
+    fun isActiveSiteShieldPaused(): Boolean {
+        val tab = activeTab ?: return false
+        if (tab.isHomeScreen || tab.url.isBlank()) return false
+        val host = UrlResolver.extractRawHost(tab.url)
+        return shieldState.isDomainPaused(host)
+    }
 }

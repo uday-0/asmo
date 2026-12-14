@@ -42,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.asmo.browser.config.AppConfig
 import com.asmo.browser.engine.BrowserTab
+import com.asmo.browser.engine.UrlResolver
+import com.asmo.browser.shield.ShieldState
 import com.asmo.browser.ui.PageScaleStepperPill
 import com.asmo.browser.ui.theme.GeistFontFamily
 import com.asmo.browser.ui.theme.LocalLucentPalette
@@ -54,7 +56,9 @@ fun MoreActionsMenu(
     visible: Boolean,
     activeTab: BrowserTab?,
     totalSpaceTabs: Int,
+    shieldState: ShieldState,
     onDismiss: () -> Unit,
+    onToggleSiteShield: () -> Unit,
     onOpenBookmarks: () -> Unit,
     onOpenAllTabs: () -> Unit,
     onNewTab: () -> Unit,
@@ -70,6 +74,12 @@ fun MoreActionsMenu(
     val haptics = LocalHapticFeedback.current
     val canShare = activeTab != null && !activeTab.isHomeScreen && activeTab.url.isNotBlank()
     val currentScale = activeTab?.pageScalePercent ?: AppConfig.DEFAULT_PAGE_SCALE_PERCENT
+    val activeHost = activeTab?.takeIf { !it.isHomeScreen && it.url.isNotBlank() }?.let {
+        UrlResolver.extractRawHost(it.url)?.removePrefix("www.") ?: it.displayDomain
+    }
+    val isSitePaused = activeHost != null && shieldState.isDomainPaused(activeHost)
+    val isSiteShieldSwitchChecked = shieldState.enabled && !isSitePaused
+    val isSiteShieldInteractive = shieldState.enabled && activeHost != null
 
     AnimatedVisibility(
         visible = visible,
@@ -122,6 +132,77 @@ fun MoreActionsMenu(
                                 .padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
+                            // Prominent 1-tap Asmo Shield status & site pause/unblock toggle
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(
+                                        if (isSiteShieldSwitchChecked) {
+                                            activeAccent.copy(alpha = 0.14f)
+                                        } else {
+                                            palette.subtleControlFill
+                                        },
+                                    )
+                                    .clickable(enabled = isSiteShieldInteractive) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onToggleSiteShield()
+                                        onDismiss()
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = AsmoIcons.Shield,
+                                    contentDescription = "Asmo Shield",
+                                    tint = if (isSiteShieldSwitchChecked) activeAccent else palette.secondaryText,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                                Spacer(modifier = Modifier.size(11.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Asmo Shield",
+                                        fontFamily = GeistFontFamily,
+                                        color = palette.primaryText,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = when {
+                                            !shieldState.enabled -> "Shield Off · ${shieldState.totalBlockedCount} total"
+                                            activeHost == null -> "Shield Active · ${shieldState.loadedRuleCount} rules"
+                                            isSitePaused -> "Shield Paused on $activeHost"
+                                            else -> "Shield Active · ${activeTab?.blockedAdsCount ?: 0} blocked"
+                                        },
+                                        fontFamily = GeistFontFamily,
+                                        color = if (isSiteShieldSwitchChecked) activeAccent else palette.secondaryText,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (activeHost != null) {
+                                    Switch(
+                                        checked = isSiteShieldSwitchChecked,
+                                        enabled = shieldState.enabled,
+                                        onCheckedChange = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onToggleSiteShield()
+                                            onDismiss()
+                                        },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = activeAccent,
+                                            uncheckedThumbColor = palette.secondaryText,
+                                            uncheckedTrackColor = palette.subtleControlFill,
+                                        ),
+                                    )
+                                }
+                            }
+
                             // Page header
                             if (activeTab != null) {
                                 Column(

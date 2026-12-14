@@ -25,23 +25,34 @@ class UrlResolverTest {
     }
 
     @Test
-    fun `routes search queries and non-url terms to google search`() {
+    fun `routes search queries and non-url terms to selected search engine`() {
         assertEquals(
             "https://www.google.com/search?q=wpe+webkit+android",
             UrlResolver.resolve("wpe webkit android"),
         )
         assertEquals(
             "https://www.google.com/search?q=site%3Agithub.com",
-            UrlResolver.resolve("site:github.com"),
+            UrlResolver.resolve("site:github.com", SearchEngine.GOOGLE),
+        )
+        assertEquals(
+            "https://duckduckgo.com/?q=wpe+webkit+android",
+            UrlResolver.resolve("wpe webkit android", SearchEngine.DUCKDUCKGO),
+        )
+        assertEquals(
+            "https://search.brave.com/search?q=wpe+webkit+android",
+            UrlResolver.resolve("wpe webkit android", SearchEngine.BRAVE),
         )
     }
 
     @Test
-    fun `extracts clean display domain without www prefix`() {
+    fun `extracts clean display domain and raw host`() {
         assertEquals("google.com", UrlResolver.extractDisplayDomain("https://www.google.com/search?q=test"))
+        assertEquals("www.google.com", UrlResolver.extractRawHost("https://www.google.com/search?q=test"))
         assertEquals("github.com", UrlResolver.extractDisplayDomain("https://github.com/uday-0/asmo"))
         assertEquals("m.youtube.com", UrlResolver.extractDisplayDomain("https://m.youtube.com/watch?v=123"))
+        assertEquals("m.youtube.com", UrlResolver.extractRawHost("https://m.youtube.com/watch?v=123"))
         assertEquals("New Tab", UrlResolver.extractDisplayDomain(""))
         assertEquals("New Tab", UrlResolver.extractDisplayDomain("about:blank"))
+        assertNull(UrlResolver.extractRawHost("about:blank"))
     }
 }

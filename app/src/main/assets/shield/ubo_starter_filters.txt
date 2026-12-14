@@ -1,0 +1,82 @@
+! Title: Asmo Shield Starter Filters (uBlock Origin / uAssets Compatible)
+! Description: Lean starter ruleset for mobile ad networks, YouTube mobile, and anti-adblock scriptlets
+
+! --- Core Mobile Ad Networks & Trackers ---
+||doubleclick.net^
+||googlesyndication.com^
+||googleadservices.com^
+||adservice.google.com^
+||pagead2.googlesyndication.com^
+||tpc.googlesyndication.com^
+||taboola.com^
+||outbrain.com^
+||amazon-adsystem.com^
+||adnxs.com^
+||criteo.com^
+||pubmatic.com^
+||rubiconproject.com^
+||openx.net^
+||scorecardresearch.com^
+||hotjar.com^
+||popads.net^
+||popcash.net^
+||propellerads.com^
+||moatads.com^
+||casalemedia.com^
+||adsrvr.org^
+||quantserve.com^
+||exponential.com^
+||sharethrough.com^
+||triplelift.com^
+||smartadserver.com^
+||mediavine.com^
+||adthrive.com^
+||zedo.com^
+||revcontent.com^
+||mgid.com^
+||bidswitch.net^
+||yieldmo.com^
+||advertising.com^
+||youtube.com/api/stats/ads
+||youtube.com/pagead/
+||youtube.com/ptracking
+||youtube.com/get_midroll_info
+/pagead/js/adsbygoogle.js
+/ads/adunit
+
+! --- Generic Mobile Cosmetic Rules ---
+##.ad-slot
+##.ad-container
+##.ad-banner
+##.adsbygoogle
+##amp-ad
+##ins.adsbygoogle
+##[data-ad-slot]
+##[id^="google_ads_iframe"]
+##[id^="div-gpt-ad"]
+##.sponsored-post
+##.sponsored-content
+##.taboola-widget
+##.outbrain-widget
+
+! --- YouTube Mobile & Desktop Cosmetic Rules ---
+youtube.com,m.youtube.com##ytm-promoted-sparkles-web-renderer
+youtube.com,m.youtube.com##ytm-promoted-sparkles-text-search-renderer
+youtube.com,m.youtube.com##ytm-promoted-video-renderer
+youtube.com,m.youtube.com##ytm-companion-ad-renderer
+youtube.com,m.youtube.com##ytm-ad-slot-renderer
+youtube.com,m.youtube.com##ytd-ad-slot-renderer
+youtube.com,m.youtube.com##ytm-statement-banner-renderer
+youtube.com,m.youtube.com##ytm-mealbar-promo-renderer
+youtube.com,m.youtube.com##.ytp-ad-overlay-container
+youtube.com,m.youtube.com##.ytp-ad-text-overlay
+youtube.com,m.youtube.com##.ad-showing .video-ads
+youtube.com,m.youtube.com##.ytp-ad-player-overlay
+
+! --- uBO-Compatible Scriptlets ---
+youtube.com,m.youtube.com##+js(json-prune, adPlacements playerAds adSlots auxiliaryUi.messageRenderers.upsellDialogRenderer)
+##+js(set-constant, canRunAds, true)
+##+js(set-constant, isAdBlockActive, false)
+##+js(set-constant, adblockDetected, false)
+##+js(abort-on-property-read, __asmoAdblockProbe)
+##+js(no-window-open)
