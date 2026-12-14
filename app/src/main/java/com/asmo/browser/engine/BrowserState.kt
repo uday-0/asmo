@@ -1,5 +1,7 @@
 package com.asmo.browser.engine
 
+import com.asmo.browser.config.AppConfig
+
 enum class WebScrollDirection {
     NONE,
     DOWN,
@@ -14,6 +16,7 @@ data class BrowserState(
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false,
     val isDesktopMode: Boolean = false,
+    val pageScalePercent: Int = AppConfig.DEFAULT_PAGE_SCALE_PERCENT,
     val isHomeScreen: Boolean = true,
     val scrollDirection: WebScrollDirection = WebScrollDirection.NONE,
     val scrollEventSeq: Int = 0,

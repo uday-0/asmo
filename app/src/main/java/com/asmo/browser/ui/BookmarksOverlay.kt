@@ -1,0 +1,215 @@
+package com.asmo.browser.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.asmo.browser.engine.BookmarkEntry
+import com.asmo.browser.engine.UrlResolver
+import com.asmo.browser.ui.components.AsmoIcons
+import com.asmo.browser.ui.theme.GeistFontFamily
+import com.asmo.browser.ui.theme.LocalLucentPalette
+import com.asmo.browser.ui.theme.LocalLucentPrivateMode
+import com.asmo.browser.ui.theme.LucentCircleButton
+import com.asmo.browser.ui.theme.LucentDialogSurface
+
+@Composable
+fun BookmarksOverlay(
+    bookmarks: List<BookmarkEntry>,
+    onOpenBookmark: (BookmarkEntry) -> Unit,
+    onDeleteBookmark: (String) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalLucentPalette.current
+    val isPrivateMode = LocalLucentPrivateMode.current
+    val activeAccent = palette.activeAccent(isPrivateMode)
+    val haptics = LocalHapticFeedback.current
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp),
+    ) {
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LucentCircleButton(
+                onClick = onClose,
+                size = 46.dp,
+            ) {
+                Icon(
+                    imageVector = AsmoIcons.ChevronLeft,
+                    contentDescription = "Back",
+                    tint = palette.primaryText,
+                    modifier = Modifier.size(23.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = "Bookmarks",
+                fontFamily = GeistFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 22.sp,
+                color = palette.primaryText,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        if (bookmarks.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                LucentDialogSurface(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = AsmoIcons.StarOutline,
+                            contentDescription = null,
+                            tint = Color(0xFFF59E0B),
+                            modifier = Modifier.size(32.dp),
+                        )
+                        Text(
+                            text = "No Bookmarks Yet",
+                            fontFamily = GeistFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 18.sp,
+                            color = palette.primaryText,
+                        )
+                        Text(
+                            text = "Tap the star inside the bottom capsule while browsing to save pages here.",
+                            fontFamily = GeistFontFamily,
+                            fontSize = 14.sp,
+                            color = palette.secondaryText,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                itemsIndexed(
+                    items = bookmarks,
+                    key = { _, item -> item.id },
+                ) { _, bookmark ->
+                    val domain = UrlResolver.extractDisplayDomain(bookmark.url)
+                    LucentDialogSurface(
+                        modifier = Modifier.fillMaxWidth(),
+                        elevation = 10.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenBookmark(bookmark)
+                                }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(activeAccent.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = domain.firstOrNull()?.uppercaseChar()?.toString() ?: "B",
+                                    fontFamily = GeistFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    color = activeAccent,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = bookmark.title.ifBlank { domain },
+                                    fontFamily = GeistFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 15.sp,
+                                    color = palette.primaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = domain,
+                                    fontFamily = GeistFontFamily,
+                                    fontSize = 12.sp,
+                                    color = palette.secondaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onDeleteBookmark(bookmark.id)
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = AsmoIcons.Trash,
+                                    contentDescription = "Delete bookmark",
+                                    tint = palette.destructiveRed,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

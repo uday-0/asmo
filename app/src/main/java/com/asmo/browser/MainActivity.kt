@@ -23,6 +23,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val workspaceState by viewModel.tabManager.workspaceState.collectAsState()
             val updateState by viewModel.appUpdater.uiState.collectAsState()
+            val bottomBackdropBitmap by viewModel.tabManager.bottomBackdropBitmap.collectAsState()
 
             LaunchedEffect(viewModel.appUpdater) {
                 viewModel.appUpdater.messages.collect { message ->
@@ -34,13 +35,18 @@ class MainActivity : ComponentActivity() {
                 BrowserScreen(
                     workspaceState = workspaceState,
                     updateState = updateState,
+                    bottomBackdropBitmap = bottomBackdropBitmap,
                     getOrCreateWebView = viewModel.tabManager::getOrCreateWebView,
                     getRetainedWebViews = viewModel.tabManager::getRetainedWebViews,
                     onCapturePreview = { viewModel.tabManager.captureActiveTabPreview() },
+                    onRequestBottomBackdropSample = viewModel.tabManager::requestBottomBackdropSample,
                     onBack = viewModel.tabManager::goBack,
                     onForward = viewModel.tabManager::goForward,
                     onReloadOrStop = viewModel.tabManager::reloadOrStop,
                     onSubmitAddress = viewModel.tabManager::loadInput,
+                    onToggleBookmark = viewModel.tabManager::toggleActiveTabBookmark,
+                    onOpenBookmark = viewModel.tabManager::openBookmark,
+                    onDeleteBookmark = viewModel.tabManager::removeBookmark,
                     onSelectTab = viewModel.tabManager::switchTab,
                     onCloseTab = viewModel.tabManager::closeTab,
                     onCloseAllTabs = viewModel.tabManager::closeAllTabsInCurrentSpace,
@@ -49,6 +55,9 @@ class MainActivity : ComponentActivity() {
                     onSetPrivateMode = viewModel.tabManager::setPrivateMode,
                     onLeaveOverview = viewModel.tabManager::ensureTabBeforeLeavingOverview,
                     onToggleDesktopMode = viewModel.tabManager::toggleDesktopMode,
+                    onChangePageScale = viewModel.tabManager::setPageScale,
+                    onSelectViewportMode = viewModel.tabManager::setViewportMode,
+                    onChangeDesktopDefaultScale = viewModel.tabManager::setDesktopDefaultScale,
                     onSharePage = ::sharePage,
                     onSelectProfile = viewModel.tabManager::selectProfile,
                     onCreateProfile = viewModel.tabManager::createProfile,

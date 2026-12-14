@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -44,7 +46,12 @@ object LucentMotion {
     )
 
     fun <T> bubblySpring() = spring<T>(
-        dampingRatio = 0.58f,
+        dampingRatio = 0.55f,
+        stiffness = 420f,
+    )
+
+    fun <T> tabSlideSpring() = spring<T>(
+        dampingRatio = 0.82f,
         stiffness = 420f,
     )
 
@@ -165,7 +172,6 @@ fun LucentSurface(
             )
             .background(animatedFill, shape)
             .drawBehind {
-                // Soft interior diffused frost luminance + interactive hold/boundary glow pulse
                 val minDim = size.minDimension.coerceAtLeast(1f)
                 val center = Offset(size.width * 0.5f, size.height * 0.5f)
                 val frostAlpha = palette.innerFrostLuminance.alpha + animatedGlow * palette.activeGlowColor.alpha
@@ -187,6 +193,61 @@ fun LucentSurface(
                 shape = shape,
             )
             .then(clickableModifier),
+        contentAlignment = Alignment.Center,
+        content = content,
+    )
+}
+
+@Composable
+fun LucentPressTarget(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = CircleShape,
+    onPressedChange: ((Boolean) -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val palette = LocalLucentPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
+    LaunchedEffect(isPressed, enabled) {
+        onPressedChange?.invoke(isPressed && enabled)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onPressedChange?.invoke(false) }
+    }
+
+    val pillScale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) 0.93f else 1f,
+        animationSpec = LucentMotion.bubblySpring(),
+        label = "lucentTargetScale",
+    )
+    val pillGlowAlpha by animateFloatAsState(
+        targetValue = if (isPressed && enabled) {
+            if (palette.isDark) 0.16f else 0.30f
+        } else {
+            0f
+        },
+        animationSpec = LucentMotion.bubblySpring(),
+        label = "lucentTargetGlow",
+    )
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = pillScale
+                scaleY = pillScale
+            }
+            .clip(shape)
+            .background(Color.White.copy(alpha = pillGlowAlpha), shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
         content = content,
     )

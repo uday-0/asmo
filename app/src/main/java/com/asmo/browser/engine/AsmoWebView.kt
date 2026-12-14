@@ -1,5 +1,6 @@
 package com.asmo.browser.engine
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Rect
 import android.os.Handler
@@ -7,13 +8,19 @@ import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
 import android.util.AttributeSet
+import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.SurfaceView
 import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import org.wpewebkit.wpeview.WPEView
 
 class AsmoWebView : WPEView {
@@ -26,6 +33,8 @@ class AsmoWebView : WPEView {
         get() = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
 
     var onScrollDirectionChanged: ((WebScrollDirection) -> Unit)? = null
+    var onBackdropSampleTick: (() -> Unit)? = null
+    var onScrollIdle: (() -> Unit)? = null
 
     private var activeInputState: WebInputState = WebInputState()
     private var activeInputConnection: AsmoInputConnection? = null
@@ -39,6 +48,85 @@ class AsmoWebView : WPEView {
     private var downX: Float = 0f
     private var downY: Float = 0f
     private var isPotentialTap: Boolean = false
+
+    // Optical focal-point zoom state (applied directly to PageSurfaceView without CSS layout reflow)
+    private var visualScale: Float = 1f
+    private var visualTx: Float = 0f
+    private var visualTy: Float = 0f
+    private var isPinching: Boolean = false
+    private var isZoomPanning: Boolean = false
+    private var hadMultiTouch: Boolean = false
+    private var canceledSuperForZoom: Boolean = false
+    private var prevFocusX: Float = 0f
+    private var prevFocusY: Float = 0f
+    private var lastPanX: Float = 0f
+    private var lastPanY: Float = 0f
+    private var zoomAnimator: ValueAnimator? = null
+    private var cachedSurfaceView: SurfaceView? = null
+
+    init {
+        clipChildren = true
+        clipToPadding = true
+    }
+
+    private val scaleDetector = ScaleGestureDetector(
+        context,
+        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                zoomAnimator?.cancel()
+                isPinching = true
+                hadMultiTouch = true
+                prevFocusX = detector.focusX
+                prevFocusY = detector.focusY
+                return true
+            }
+
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                val oldScale = visualScale.coerceAtLeast(0.5f)
+                val newScale = (oldScale * detector.scaleFactor).coerceIn(MIN_PINCH_RUBBERBAND, MAX_PINCH_SCALE)
+                val fx = detector.focusX
+                val fy = detector.focusY
+                val newTx = fx - ((prevFocusX - visualTx) / oldScale) * newScale
+                val newTy = fy - ((prevFocusY - visualTy) / oldScale) * newScale
+                visualScale = newScale
+                clampAndApplyTransform(newTx, newTy)
+                prevFocusX = fx
+                prevFocusY = fy
+                return true
+            }
+
+            override fun onScaleEnd(detector: ScaleGestureDetector) {
+                isPinching = false
+                if (visualScale < SNAP_BACK_MIN_SCALE) {
+                    animateVisualTransform(1f, 0f, 0f)
+                } else {
+                    clampAndApplyTransform(visualTx, visualTy)
+                }
+            }
+        },
+    ).apply {
+        isQuickScaleEnabled = false
+    }
+
+    private val doubleTapDetector = GestureDetector(
+        context,
+        object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (isDomEditableActive() || hadMultiTouch) return false
+                cancelDelayedRefreshes()
+                if (visualScale > DOUBLE_TAP_RESET_THRESHOLD) {
+                    animateVisualTransform(1f, 0f, 0f)
+                } else {
+                    val targetScale = DOUBLE_TAP_TARGET_SCALE
+                    val rawTx = e.x - e.x * targetScale
+                    val rawTy = e.y - e.y * targetScale
+                    val (clampedTx, clampedTy) = clampOffsets(rawTx, rawTy, targetScale)
+                    animateVisualTransform(targetScale, clampedTx, clampedTy)
+                }
+                return true
+            }
+        },
+    )
 
     private val delayedRefreshShort = Runnable { refreshDomInputState(showKeyboardIfEditable = true) }
     private val delayedRefreshLong = Runnable { refreshDomInputState(showKeyboardIfEditable = true) }
@@ -54,13 +142,34 @@ class AsmoWebView : WPEView {
     }
     private val scrollPollRunnable = object : Runnable {
         override fun run() {
-            if (!isAttachedToWindow || SystemClock.uptimeMillis() >= scrollStopAtMs) {
+            if (!isAttachedToWindow) {
                 isScrollTrackingActive = false
                 return
             }
+            if (SystemClock.uptimeMillis() >= scrollStopAtMs) {
+                isScrollTrackingActive = false
+                onScrollIdle?.invoke()
+                return
+            }
             pollScrollDirection()
+            onBackdropSampleTick?.invoke()
             mainHandler.postDelayed(this, SCROLL_POLL_INTERVAL_MS)
         }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (visualScale > 1.001f) {
+            clampAndApplyTransform(visualTx, visualTy)
+        }
+    }
+
+    fun resetVisualZoom() {
+        zoomAnimator?.cancel()
+        visualScale = 1f
+        visualTx = 0f
+        visualTy = 0f
+        applyVisualTransform()
     }
 
     override fun onCheckIsTextEditor(): Boolean = true
@@ -74,6 +183,9 @@ class AsmoWebView : WPEView {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        scaleDetector.onTouchEvent(ev)
+        doubleTapDetector.onTouchEvent(ev)
+
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (!isFocused) {
@@ -81,19 +193,66 @@ class AsmoWebView : WPEView {
                 }
                 downX = ev.x
                 downY = ev.y
+                lastPanX = ev.x
+                lastPanY = ev.y
                 isPotentialTap = true
+                hadMultiTouch = false
+                isZoomPanning = false
+                canceledSuperForZoom = false
                 cancelDelayedRefreshes()
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 isPotentialTap = false
+                hadMultiTouch = true
+                cancelDelayedRefreshes()
+                sendCancelToSuperOnce(ev)
+                return true
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (ev.pointerCount >= 2) {
+                    val remainingIdx = if (ev.actionIndex == 0) 1 else 0
+                    lastPanX = ev.getX(remainingIdx)
+                    lastPanY = ev.getY(remainingIdx)
+                }
+                if (hadMultiTouch || isPinching) {
+                    return true
+                }
             }
             MotionEvent.ACTION_MOVE -> {
-                if (hypot(ev.x - downX, ev.y - downY) > touchSlop) {
+                if (ev.pointerCount >= 2 || isPinching || hadMultiTouch) {
+                    sendCancelToSuperOnce(ev)
+                    return true
+                }
+                if (visualScale > SNAP_BACK_MIN_SCALE) {
+                    val movedPastSlop = hypot(ev.x - downX, ev.y - downY) > touchSlop
+                    if (!isZoomPanning && movedPastSlop) {
+                        isPotentialTap = false
+                        isZoomPanning = true
+                        sendCancelToSuperOnce(ev)
+                    }
+                    if (isZoomPanning) {
+                        val dx = ev.x - lastPanX
+                        val dy = ev.y - lastPanY
+                        lastPanX = ev.x
+                        lastPanY = ev.y
+                        clampAndApplyTransform(visualTx + dx, visualTy + dy)
+                        onBackdropSampleTick?.invoke()
+                        return true
+                    }
+                } else if (hypot(ev.x - downX, ev.y - downY) > touchSlop) {
                     isPotentialTap = false
                     scheduleScrollTracking(TOUCH_SCROLL_TRACK_MS)
                 }
             }
             MotionEvent.ACTION_UP -> {
+                if (hadMultiTouch || isZoomPanning || canceledSuperForZoom) {
+                    isPotentialTap = false
+                    isZoomPanning = false
+                    hadMultiTouch = false
+                    canceledSuperForZoom = false
+                    onScrollIdle?.invoke()
+                    return true
+                }
                 if (isPotentialTap && ev.pointerCount == 1) {
                     refreshDomInputState(showKeyboardIfEditable = true)
                     mainHandler.postDelayed(delayedRefreshShort, TAP_REFRESH_SHORT_MS)
@@ -105,6 +264,10 @@ class AsmoWebView : WPEView {
             }
             MotionEvent.ACTION_CANCEL -> {
                 isPotentialTap = false
+                isZoomPanning = false
+                isPinching = false
+                hadMultiTouch = false
+                canceledSuperForZoom = false
             }
         }
         return super.dispatchTouchEvent(ev)
@@ -122,6 +285,7 @@ class AsmoWebView : WPEView {
     }
 
     override fun onDetachedFromWindow() {
+        zoomAnimator?.cancel()
         cancelDelayedRefreshes()
         stopFocusPolling()
         stopScrollTracking()
@@ -308,7 +472,8 @@ class AsmoWebView : WPEView {
     }
 
     private fun scheduleScrollTracking(durationMs: Long) {
-        if (!isAttachedToWindow || onScrollDirectionChanged == null) return
+        if (!isAttachedToWindow) return
+        if (onScrollDirectionChanged == null && onBackdropSampleTick == null) return
         val newDeadline = SystemClock.uptimeMillis() + durationMs
         if (newDeadline > scrollStopAtMs) {
             scrollStopAtMs = newDeadline
@@ -316,6 +481,7 @@ class AsmoWebView : WPEView {
         if (!isScrollTrackingActive) {
             isScrollTrackingActive = true
             pollScrollDirection()
+            onBackdropSampleTick?.invoke()
             mainHandler.postDelayed(scrollPollRunnable, SCROLL_POLL_INTERVAL_MS)
         }
     }
@@ -324,6 +490,94 @@ class AsmoWebView : WPEView {
         if (!isScrollTrackingActive) return
         isScrollTrackingActive = false
         mainHandler.removeCallbacks(scrollPollRunnable)
+    }
+
+    private fun sendCancelToSuperOnce(source: MotionEvent) {
+        if (canceledSuperForZoom) return
+        canceledSuperForZoom = true
+        val cancel = MotionEvent.obtain(source)
+        cancel.action = MotionEvent.ACTION_CANCEL
+        super.dispatchTouchEvent(cancel)
+        cancel.recycle()
+    }
+
+    private fun clampOffsets(rawTx: Float, rawTy: Float, scale: Float): Pair<Float, Float> {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return rawTx to rawTy
+        if (scale <= 1f) {
+            val centeredX = (w - w * scale) * 0.5f
+            val centeredY = (h - h * scale) * 0.5f
+            return centeredX to centeredY
+        }
+        val minTx = w * (1f - scale)
+        val minTy = h * (1f - scale)
+        return rawTx.coerceIn(minTx, 0f) to rawTy.coerceIn(minTy, 0f)
+    }
+
+    private fun clampAndApplyTransform(rawTx: Float, rawTy: Float) {
+        val (cx, cy) = clampOffsets(rawTx, rawTy, visualScale)
+        visualTx = cx
+        visualTy = cy
+        applyVisualTransform()
+    }
+
+    private fun animateVisualTransform(targetScale: Float, targetTx: Float, targetTy: Float) {
+        zoomAnimator?.cancel()
+        val startScale = visualScale
+        val startTx = visualTx
+        val startTy = visualTy
+        zoomAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 190L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { anim ->
+                val t = anim.animatedValue as Float
+                visualScale = startScale + (targetScale - startScale) * t
+                visualTx = startTx + (targetTx - startTx) * t
+                visualTy = startTy + (targetTy - startTy) * t
+                applyVisualTransform()
+            }
+            start()
+        }
+    }
+
+    private fun applyVisualTransform() {
+        val surfaceView = findPageSurfaceView() ?: return
+        surfaceView.pivotX = 0f
+        surfaceView.pivotY = 0f
+        surfaceView.scaleX = visualScale
+        surfaceView.scaleY = visualScale
+        surfaceView.translationX = visualTx
+        surfaceView.translationY = visualTy
+
+        val w = width
+        val h = height
+        surfaceView.clipBounds = if (w > 0 && h > 0 && visualScale > 1.001f) {
+            val left = ((-visualTx) / visualScale).roundToInt().coerceIn(0, w)
+            val top = ((-visualTy) / visualScale).roundToInt().coerceIn(0, h)
+            val right = ((w - visualTx) / visualScale).roundToInt().coerceIn(left, w)
+            val bottom = ((h - visualTy) / visualScale).roundToInt().coerceIn(top, h)
+            Rect(left, top, right, bottom)
+        } else {
+            null
+        }
+    }
+
+    private fun findPageSurfaceView(): SurfaceView? {
+        val cached = cachedSurfaceView
+        if (cached != null && cached.isAttachedToWindow) return cached
+        fun search(group: ViewGroup): SurfaceView? {
+            for (i in 0 until group.childCount) {
+                val child = group.getChildAt(i)
+                if (child is SurfaceView) return child
+                if (child is ViewGroup) {
+                    val nested = search(child)
+                    if (nested != null) return nested
+                }
+            }
+            return null
+        }
+        return search(this).also { cachedSurfaceView = it }
     }
 
     private fun pollScrollDirection() {
@@ -364,10 +618,15 @@ class AsmoWebView : WPEView {
         const val TAP_REFRESH_SHORT_MS = 80L
         const val TAP_REFRESH_LONG_MS = 220L
         const val FOCUS_POLL_INTERVAL_MS = 250L
-        const val SCROLL_POLL_INTERVAL_MS = 90L
+        const val SCROLL_POLL_INTERVAL_MS = 75L
         const val TOUCH_SCROLL_TRACK_MS = 350L
         const val FLING_SCROLL_TRACK_MS = 950L
         const val RECENT_EDIT_GRACE_MS = 300L
         const val MAX_CACHED_CURSOR_CHARS = 64
+        const val MIN_PINCH_RUBBERBAND = 0.88f
+        const val MAX_PINCH_SCALE = 4.0f
+        const val SNAP_BACK_MIN_SCALE = 1.02f
+        const val DOUBLE_TAP_RESET_THRESHOLD = 1.08f
+        const val DOUBLE_TAP_TARGET_SCALE = 2.0f
     }
 }

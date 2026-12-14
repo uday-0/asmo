@@ -14,4 +14,14 @@ object AppConfig {
 
     const val UPDATE_CACHE_DIR = "updates"
     const val UPDATE_APK_FILE_NAME = "asmo-update.apk"
+
+    const val DEFAULT_PAGE_SCALE_PERCENT = 100
+    const val MIN_PAGE_SCALE_PERCENT = 50
+    const val MAX_PAGE_SCALE_PERCENT = 200
+    const val PAGE_SCALE_STEP_PERCENT = 10
+
+    fun clampPageScalePercent(value: Int): Int {
+        val stepped = ((value + (PAGE_SCALE_STEP_PERCENT / 2)) / PAGE_SCALE_STEP_PERCENT) * PAGE_SCALE_STEP_PERCENT
+        return stepped.coerceIn(MIN_PAGE_SCALE_PERCENT, MAX_PAGE_SCALE_PERCENT)
+    }
 }

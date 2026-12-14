@@ -1,6 +1,7 @@
 package com.asmo.browser.engine
 
 import android.graphics.Bitmap
+import com.asmo.browser.config.AppConfig
 
 data class BrowserTab(
     val id: String,
@@ -12,6 +13,7 @@ data class BrowserTab(
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false,
     val isDesktopMode: Boolean = false,
+    val pageScalePercent: Int = AppConfig.DEFAULT_PAGE_SCALE_PERCENT,
     val previewBitmap: Bitmap? = null,
     val isPrivate: Boolean = false,
     val isHomeScreen: Boolean = true,
@@ -27,6 +29,7 @@ data class BrowserWorkspaceState(
     val privateTabs: List<BrowserTab> = emptyList(),
     val activeNormalTabIds: Map<String, String> = emptyMap(),
     val activePrivateTabId: String? = null,
+    val preferences: BrowserPreferencesState = BrowserPreferencesState(),
 ) {
     val activeProfile: BrowserProfile
         get() = profiles.firstOrNull { it.id == activeProfileId }
@@ -64,4 +67,11 @@ data class BrowserWorkspaceState(
 
     val privateTabCount: Int
         get() = privateTabs.size
+
+    val isActiveTabBookmarked: Boolean
+        get() {
+            val tab = activeTab ?: return false
+            if (tab.isHomeScreen || tab.url.isBlank()) return false
+            return preferences.bookmarks.any { it.url == tab.url }
+        }
 }

@@ -1,205 +1,309 @@
 package com.asmo.browser.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.asmo.browser.config.AppConfig
 import com.asmo.browser.engine.BrowserTab
+import com.asmo.browser.ui.PageScaleStepperPill
 import com.asmo.browser.ui.theme.GeistFontFamily
 import com.asmo.browser.ui.theme.LocalLucentPalette
 import com.asmo.browser.ui.theme.LocalLucentPrivateMode
 import com.asmo.browser.ui.theme.LucentDialogSurface
+import com.asmo.browser.ui.theme.LucentMotion
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MoreActionsMenu(
+    visible: Boolean,
     activeTab: BrowserTab?,
     totalSpaceTabs: Int,
     onDismiss: () -> Unit,
+    onOpenBookmarks: () -> Unit,
     onOpenAllTabs: () -> Unit,
     onNewTab: () -> Unit,
     onToggleDesktopMode: () -> Unit,
+    onChangePageScale: (Int) -> Unit,
     onSharePage: () -> Unit,
-    onCheckUpdates: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val palette = LocalLucentPalette.current
     val isPrivateMode = LocalLucentPrivateMode.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val activeAccent = palette.activeAccent(isPrivateMode)
+    val haptics = LocalHapticFeedback.current
     val canShare = activeTab != null && !activeTab.isHomeScreen && activeTab.url.isNotBlank()
+    val currentScale = activeTab?.pageScalePercent ?: AppConfig.DEFAULT_PAGE_SCALE_PERCENT
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = Color.Transparent,
-        scrimColor = palette.popoverScrim,
-        dragHandle = null,
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(LucentMotion.snappySpring()),
+        exit = fadeOut(LucentMotion.snappySpring()),
+        modifier = modifier.fillMaxSize(),
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 16.dp),
+                .fillMaxSize()
+                .background(palette.popoverScrim)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+            contentAlignment = Alignment.BottomEnd,
         ) {
-            LucentDialogSurface(
-                modifier = Modifier.fillMaxWidth(),
+            AnimatedVisibility(
+                visible = visible,
+                enter = fadeIn(LucentMotion.snappySpring()) +
+                    scaleIn(
+                        animationSpec = LucentMotion.bubblySpring(),
+                        initialScale = 0.80f,
+                        transformOrigin = TransformOrigin(0.92f, 0.96f),
+                    ),
+                exit = fadeOut(LucentMotion.snappySpring()) +
+                    scaleOut(
+                        animationSpec = LucentMotion.snappySpring(),
+                        targetScale = 0.84f,
+                        transformOrigin = TransformOrigin(0.92f, 0.96f),
+                    ),
             ) {
-                Column(
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .navigationBarsPadding()
+                        .padding(start = 24.dp, end = 16.dp, bottom = 84.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
                 ) {
-                    if (activeTab != null) {
+                    LucentDialogSurface(
+                        modifier = Modifier.widthIn(min = 286.dp, max = 336.dp),
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                .padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Text(
-                                text = activeTab.title.ifBlank { "Home" },
-                                fontFamily = GeistFontFamily,
-                                color = palette.primaryText,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = activeTab.displayDomain,
-                                fontFamily = GeistFontFamily,
-                                color = palette.secondaryText,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            // Page header
+                            if (activeTab != null) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = if (activeTab.isHomeScreen) "Asmo Home" else activeTab.title.ifBlank { activeTab.displayDomain },
+                                        fontFamily = GeistFontFamily,
+                                        color = palette.primaryText,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = activeTab.displayDomain,
+                                        fontFamily = GeistFontFamily,
+                                        color = palette.secondaryText,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(0.75.dp)
+                                        .background(palette.hairlineDivider),
+                                )
+                            }
+
+                            // 2x2 Quick Action Tiles: Bookmarks, All Tabs, New Tab, Share Page
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    QuickMenuTile(
+                                        icon = AsmoIcons.BookmarksList,
+                                        label = "Bookmarks",
+                                        onClick = {
+                                            onDismiss()
+                                            onOpenBookmarks()
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    QuickMenuTile(
+                                        icon = AsmoIcons.Tabs,
+                                        label = "All Tabs",
+                                        badge = totalSpaceTabs.toString(),
+                                        onClick = {
+                                            onDismiss()
+                                            onOpenAllTabs()
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    QuickMenuTile(
+                                        icon = AsmoIcons.Plus,
+                                        label = "New Tab",
+                                        onClick = {
+                                            onDismiss()
+                                            onNewTab()
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    QuickMenuTile(
+                                        icon = AsmoIcons.Share,
+                                        label = "Share Page",
+                                        enabled = canShare,
+                                        onClick = {
+                                            onDismiss()
+                                            onSharePage()
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+
+                            // Grouped Page Settings + Desktop Site + Page Scale + Settings
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(palette.subtleControlFill),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onToggleDesktopMode()
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = AsmoIcons.Desktop,
+                                        contentDescription = null,
+                                        tint = palette.primaryText,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Spacer(modifier = Modifier.size(12.dp))
+                                    Text(
+                                        text = "Desktop Site",
+                                        fontFamily = GeistFontFamily,
+                                        color = palette.primaryText,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Switch(
+                                        checked = activeTab?.isDesktopMode == true,
+                                        onCheckedChange = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onToggleDesktopMode()
+                                        },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = activeAccent,
+                                            uncheckedThumbColor = palette.secondaryText,
+                                            uncheckedTrackColor = palette.subtleControlFill,
+                                        ),
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 46.dp)
+                                        .height(0.75.dp)
+                                        .background(palette.hairlineDivider),
+                                )
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "Page Scale",
+                                        fontFamily = GeistFontFamily,
+                                        color = palette.primaryText,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    PageScaleStepperPill(
+                                        scalePercent = currentScale,
+                                        onChangeScale = { next ->
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onChangePageScale(next)
+                                        },
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 46.dp)
+                                        .height(0.75.dp)
+                                        .background(palette.hairlineDivider),
+                                )
+
+                                MenuRowItem(
+                                    icon = AsmoIcons.SettingsGear,
+                                    label = "Settings",
+                                    onClick = {
+                                        onDismiss()
+                                        onOpenSettings()
+                                    },
+                                )
+                            }
                         }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(0.75.dp)
-                                .background(palette.hairlineDivider),
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        QuickMenuTile(
-                            icon = AsmoIcons.Tabs,
-                            label = "All Tabs",
-                            badge = totalSpaceTabs.toString(),
-                            onClick = {
-                                onDismiss()
-                                onOpenAllTabs()
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                        QuickMenuTile(
-                            icon = AsmoIcons.Plus,
-                            label = "New Tab",
-                            onClick = {
-                                onDismiss()
-                                onNewTab()
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                        QuickMenuTile(
-                            icon = AsmoIcons.Share,
-                            label = "Share Page",
-                            enabled = canShare,
-                            onClick = {
-                                onDismiss()
-                                onSharePage()
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(palette.subtleControlFill),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onToggleDesktopMode() }
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = AsmoIcons.Desktop,
-                                contentDescription = null,
-                                tint = palette.primaryText,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Spacer(modifier = Modifier.size(12.dp))
-                            Text(
-                                text = "Desktop Site",
-                                fontFamily = GeistFontFamily,
-                                color = palette.primaryText,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Switch(
-                                checked = activeTab?.isDesktopMode == true,
-                                onCheckedChange = { onToggleDesktopMode() },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = palette.activeAccent(isPrivateMode),
-                                    uncheckedThumbColor = palette.secondaryText,
-                                    uncheckedTrackColor = palette.subtleControlFill,
-                                ),
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 48.dp)
-                                .height(0.75.dp)
-                                .background(palette.hairlineDivider),
-                        )
-
-                        MenuRowItem(
-                            icon = AsmoIcons.Update,
-                            label = "Check for Updates",
-                            onClick = {
-                                onDismiss()
-                                onCheckUpdates()
-                            },
-                        )
                     }
                 }
             }
@@ -218,14 +322,14 @@ private fun QuickMenuTile(
 ) {
     val palette = LocalLucentPalette.current
     val isPrivateMode = LocalLucentPrivateMode.current
-    val contentColor = if (enabled) palette.primaryText else palette.secondaryText.copy(alpha = 0.45f)
+    val contentColor = if (enabled) palette.primaryText else palette.secondaryText.copy(alpha = 0.42f)
 
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(20.dp))
             .background(palette.subtleControlFill)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 13.dp, horizontal = 8.dp),
+            .padding(vertical = 12.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -235,8 +339,8 @@ private fun QuickMenuTile(
                 contentDescription = null,
                 tint = contentColor,
                 modifier = Modifier
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                    .size(22.dp),
+                    .padding(horizontal = 10.dp, vertical = 2.dp)
+                    .size(21.dp),
             )
             if (badge != null) {
                 Box(
@@ -285,7 +389,7 @@ fun MenuRowItem(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(

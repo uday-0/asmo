@@ -108,7 +108,12 @@ internal class LucentBackdropSource(
 fun Modifier.lucentBackdropSource(
     state: LucentBackdropState,
     zIndex: Float = 0f,
-): Modifier = this then LucentBackdropSourceElement(state = state, zIndex = zIndex)
+    drawToScreen: Boolean = true,
+): Modifier = this then LucentBackdropSourceElement(
+    state = state,
+    zIndex = zIndex,
+    drawToScreen = drawToScreen,
+)
 
 fun Modifier.lucentOpticalBackdrop(
     state: LucentBackdropState,
@@ -118,17 +123,19 @@ fun Modifier.lucentOpticalBackdrop(
 private data class LucentBackdropSourceElement(
     val state: LucentBackdropState,
     val zIndex: Float,
+    val drawToScreen: Boolean,
 ) : ModifierNodeElement<LucentBackdropSourceNode>() {
-    override fun create() = LucentBackdropSourceNode(state, zIndex)
+    override fun create() = LucentBackdropSourceNode(state, zIndex, drawToScreen)
 
     override fun update(node: LucentBackdropSourceNode) {
-        node.updateConfig(state, zIndex)
+        node.updateConfig(state, zIndex, drawToScreen)
     }
 }
 
 private class LucentBackdropSourceNode(
     private var state: LucentBackdropState,
     zIndex: Float,
+    private var drawToScreen: Boolean,
 ) : Modifier.Node(),
     DrawModifierNode,
     GlobalPositionAwareModifierNode {
@@ -146,7 +153,8 @@ private class LucentBackdropSourceNode(
         source.coordinates = null
     }
 
-    fun updateConfig(newState: LucentBackdropState, newZIndex: Float) {
+    fun updateConfig(newState: LucentBackdropState, newZIndex: Float, newDrawToScreen: Boolean) {
+        drawToScreen = newDrawToScreen
         if (state !== newState) {
             state.removeSource(source)
             state = newState
@@ -170,7 +178,7 @@ private class LucentBackdropSourceNode(
         val intWidth = size.width.roundToInt()
         val intHeight = size.height.roundToInt()
         if (intWidth <= 0 || intHeight <= 0) {
-            drawContent()
+            if (drawToScreen) drawContent()
             return
         }
 
@@ -190,7 +198,9 @@ private class LucentBackdropSourceNode(
         layer.record(size = targetSize) {
             this@draw.drawContent()
         }
-        drawLayer(layer)
+        if (drawToScreen) {
+            drawLayer(layer)
+        }
         state.notifySourceUpdated()
     }
 

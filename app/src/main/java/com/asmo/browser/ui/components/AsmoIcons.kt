@@ -410,6 +410,118 @@ object AsmoIcons {
         }
     }
 
+    val StarOutline: ImageVector by lazy {
+        strokeIcon("AsmoStarOutline") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 3.6f)
+                lineTo(14.5f, 8.8f)
+                lineTo(20.2f, 9.6f)
+                lineTo(16f, 13.6f)
+                lineTo(17f, 19.3f)
+                lineTo(12f, 16.6f)
+                lineTo(7f, 19.3f)
+                lineTo(8f, 13.6f)
+                lineTo(3.8f, 9.6f)
+                lineTo(9.5f, 8.8f)
+                close()
+            }
+        }
+    }
+
+    val StarFilled: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "AsmoStarFilled",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 3.3f)
+                lineTo(14.7f, 8.7f)
+                lineTo(20.6f, 9.5f)
+                lineTo(16.3f, 13.7f)
+                lineTo(17.3f, 19.6f)
+                lineTo(12f, 16.8f)
+                lineTo(6.7f, 19.6f)
+                lineTo(7.7f, 13.7f)
+                lineTo(3.4f, 9.5f)
+                lineTo(9.3f, 8.7f)
+                close()
+            }
+        }.build()
+    }
+
+    val BookmarksList: ImageVector by lazy {
+        strokeIcon("AsmoBookmarksList") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(6.5f, 4.5f)
+                horizontalLineTo(17.5f)
+                arcToRelative(1f, 1f, 0f, isMoreThanHalf = false, isPositiveArc = true, 1f, 1f)
+                verticalLineTo(19.5f)
+                lineTo(12f, 15.2f)
+                lineTo(5.5f, 19.5f)
+                verticalLineTo(5.5f)
+                arcToRelative(1f, 1f, 0f, isMoreThanHalf = false, isPositiveArc = true, 1f, -1f)
+                close()
+            }
+        }
+    }
+
+    val SettingsGear: ImageVector by lazy {
+        strokeIcon("AsmoSettingsGear") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 8.8f)
+                arcToRelative(3.2f, 3.2f, 0f, isMoreThanHalf = true, isPositiveArc = false, 0f, 6.4f)
+                arcToRelative(3.2f, 3.2f, 0f, isMoreThanHalf = true, isPositiveArc = false, 0f, -6.4f)
+                moveTo(12f, 3.5f)
+                verticalLineTo(5.3f)
+                moveTo(12f, 18.7f)
+                verticalLineTo(20.5f)
+                moveTo(3.5f, 12f)
+                horizontalLineTo(5.3f)
+                moveTo(18.7f, 12f)
+                horizontalLineTo(20.5f)
+                moveTo(6f, 6f)
+                lineTo(7.3f, 7.3f)
+                moveTo(16.7f, 16.7f)
+                lineTo(18f, 18f)
+                moveTo(18f, 6f)
+                lineTo(16.7f, 7.3f)
+                moveTo(7.3f, 16.7f)
+                lineTo(6f, 18f)
+            }
+        }
+    }
+
+    val Minus: ImageVector by lazy {
+        strokeIcon("AsmoMinus") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.1f,
+                strokeLineCap = StrokeCap.Round,
+            ) {
+                moveTo(6f, 12f)
+                horizontalLineTo(18f)
+            }
+        }
+    }
+
     private inline fun strokeIcon(
         name: String,
         block: ImageVector.Builder.() -> Unit,

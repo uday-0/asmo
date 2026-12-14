@@ -20,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,39 +50,41 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -94,6 +97,9 @@ import com.asmo.browser.engine.BrowserWorkspaceState
 import com.asmo.browser.ui.components.AsmoIcons
 import com.asmo.browser.ui.components.GeometricProfileIcon
 import com.asmo.browser.ui.components.MenuRowItem
+import com.asmo.browser.ui.components.OneUiHeaderController
+import com.asmo.browser.ui.components.OneUiPullTitleSpacer
+import com.asmo.browser.ui.components.rememberOneUiHeaderController
 import com.asmo.browser.ui.theme.GeistFontFamily
 import com.asmo.browser.ui.theme.LocalLucentBackdropState
 import com.asmo.browser.ui.theme.LocalLucentPalette
@@ -153,6 +159,8 @@ fun OverviewAmbientBackdrop(
 fun TabOverviewScreen(
     workspaceState: BrowserWorkspaceState,
     isProfileSwitcherOpen: Boolean,
+    isHeaderMenuOpen: Boolean,
+    onSetHeaderMenuOpen: (Boolean) -> Unit,
     onToggleProfileSwitcher: () -> Unit,
     onSelectTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
@@ -160,16 +168,20 @@ fun TabOverviewScreen(
     onCreateNewTab: () -> Unit,
     onSetPrivateMode: (Boolean) -> Unit,
     onOpenManageProfiles: () -> Unit,
-    onCheckUpdates: () -> Unit,
+    onOpenBookmarks: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLucentPalette.current
     val backdropState = LocalLucentBackdropState.current
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val scope = rememberCoroutineScope()
 
+    var isSearchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var showHeaderMenu by remember { mutableStateOf(false) }
     var showSyncToast by remember { mutableStateOf(false) }
 
     LaunchedEffect(showSyncToast) {
@@ -179,34 +191,8 @@ fun TabOverviewScreen(
         }
     }
 
+    val headerController = rememberOneUiHeaderController(expandFractionOfScreen = 0.27f)
     val gridState = rememberLazyGridState()
-    var searchCollapseFraction by remember { mutableFloatStateOf(0f) }
-
-    // Continuous non-boxy scroll tracking for Search Tabs pill
-    LaunchedEffect(gridState, searchQuery) {
-        if (searchQuery.isNotEmpty()) {
-            searchCollapseFraction = 0f
-            return@LaunchedEffect
-        }
-        var prevIndex = gridState.firstVisibleItemIndex
-        var prevOffset = gridState.firstVisibleItemScrollOffset
-        snapshotFlow {
-            gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
-        }.collect { (index, offset) ->
-            if (index == 0 && offset <= 10) {
-                searchCollapseFraction = 0f
-            } else {
-                val approxDelta = (index - prevIndex) * 260 + (offset - prevOffset)
-                if (approxDelta > 3) {
-                    searchCollapseFraction = (searchCollapseFraction + approxDelta / 120f).coerceIn(0f, 1f)
-                } else if (approxDelta < -3) {
-                    searchCollapseFraction = (searchCollapseFraction + approxDelta / 90f).coerceIn(0f, 1f)
-                }
-            }
-            prevIndex = index
-            prevOffset = offset
-        }
-    }
 
     val activeProfile = workspaceState.activeProfile
     val allSpaceTabs = workspaceState.currentSpaceTabs
@@ -232,10 +218,15 @@ fun TabOverviewScreen(
     val statusBarTopDp = with(density) {
         WindowInsets.statusBars.getTop(this).toDp()
     }
-    val topContentPadding = statusBarTopDp + 132.dp
+    val expandPushDp = with(density) { headerController.expandOffsetPx.value.toDp() }
+    val topContentPadding = statusBarTopDp + 74.dp + expandPushDp
 
-    Box(modifier = modifier.fillMaxSize()) {
-        // Scrollable 2-Column Grid Layer inside root Haze source, feathered smoothly at top/bottom
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(headerController.nestedScrollConnection),
+    ) {
+        // Full-bleed feathered 2-column grid (pulls smoothly down with One UI expand header!)
         Box(modifier = Modifier.fillMaxSize()) {
             AnimatedContent(
                 targetState = Triple(
@@ -258,6 +249,30 @@ fun TabOverviewScreen(
                         hasSearchQuery = searchQuery.isNotBlank(),
                         onClearSearch = { searchQuery = "" },
                         onCreateNewTab = onCreateNewTab,
+                        modifier = Modifier
+                            .padding(top = topContentPadding)
+                            .pointerInput(headerController) {
+                                detectVerticalDragGestures(
+                                    onDragEnd = {
+                                        scope.launch {
+                                            val target = if (headerController.expandFraction >= 0.36f) {
+                                                headerController.maxExpandPx
+                                            } else {
+                                                0f
+                                            }
+                                            headerController.expandOffsetPx.animateTo(target, LucentMotion.snappySpring())
+                                        }
+                                    },
+                                    onVerticalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        scope.launch {
+                                            val next = (headerController.expandOffsetPx.value + dragAmount)
+                                                .coerceIn(0f, headerController.maxExpandPx)
+                                            headerController.expandOffsetPx.snapTo(next)
+                                        }
+                                    },
+                                )
+                            },
                     )
                 } else {
                     LazyVerticalGrid(
@@ -278,8 +293,8 @@ fun TabOverviewScreen(
                             .drawWithContent {
                                 drawContent()
                                 val h = size.height.coerceAtLeast(1f)
-                                val topFadeStart = (statusBarTopDp.toPx() + 44.dp.toPx()).coerceAtLeast(16f)
-                                val topFadeEnd = topFadeStart + 64.dp.toPx()
+                                val topFadeStart = (statusBarTopDp.toPx() + 42.dp.toPx()).coerceAtLeast(16f)
+                                val topFadeEnd = topFadeStart + 54.dp.toPx()
                                 val bottomFadeStart = (h - 114.dp.toPx()).coerceAtLeast(topFadeEnd + 20f)
                                 val bottomFadeEnd = (h - 24.dp.toPx()).coerceAtLeast(bottomFadeStart + 10f)
 
@@ -327,7 +342,7 @@ fun TabOverviewScreen(
             }
         }
 
-        // Floating Header & Search Pill above feathered grid
+        // Top 3-Element Header (•••  [Profile ⌄]  🔍) + Morphing Expand Search + One UI Title Void
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -336,102 +351,110 @@ fun TabOverviewScreen(
         ) {
             Spacer(modifier = Modifier.height(10.dp))
 
-            Box(modifier = Modifier.fillMaxWidth()) {
-                Box(modifier = Modifier.align(Alignment.CenterStart)) {
-                    LucentCircleButton(
-                        onClick = { showHeaderMenu = true },
-                        size = 46.dp,
+            AnimatedContent(
+                targetState = isSearchExpanded,
+                transitionSpec = {
+                    (fadeIn(LucentMotion.snappySpring()) +
+                        scaleIn(LucentMotion.bubblySpring(), initialScale = 0.94f, transformOrigin = TransformOrigin(0.92f, 0.5f))) togetherWith
+                        (fadeOut(LucentMotion.snappySpring()) +
+                            scaleOut(LucentMotion.snappySpring(), targetScale = 0.94f, transformOrigin = TransformOrigin(0.92f, 0.5f)))
+                },
+                label = "overviewTopHeaderMorph",
+            ) { searching ->
+                if (searching) {
+                    ExpandedSearchHeaderPill(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        onCloseSearch = {
+                            searchQuery = ""
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            isSearchExpanded = false
+                        },
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pointerInput(headerController) {
+                                detectVerticalDragGestures(
+                                    onDragEnd = {
+                                        scope.launch {
+                                            val target = if (headerController.expandFraction >= 0.36f) {
+                                                headerController.maxExpandPx
+                                            } else {
+                                                0f
+                                            }
+                                            headerController.expandOffsetPx.animateTo(target, LucentMotion.snappySpring())
+                                        }
+                                    },
+                                    onVerticalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        scope.launch {
+                                            val next = (headerController.expandOffsetPx.value + dragAmount)
+                                                .coerceIn(0f, headerController.maxExpandPx)
+                                            headerController.expandOffsetPx.snapTo(next)
+                                        }
+                                    },
+                                )
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Icon(
-                            imageVector = AsmoIcons.MoreHoriz,
-                            contentDescription = "Overview menu",
-                            tint = palette.primaryText,
-                            modifier = Modifier.size(23.dp),
-                        )
-                    }
-
-                    DropdownMenu(
-                        expanded = showHeaderMenu,
-                        onDismissRequest = { showHeaderMenu = false },
-                        containerColor = Color.Transparent,
-                        tonalElevation = 0.dp,
-                        shadowElevation = 0.dp,
-                    ) {
-                        LucentDialogSurface(
-                            modifier = Modifier.widthIn(min = 224.dp),
-                            elevation = 16.dp,
+                        LucentCircleButton(
+                            onClick = { onSetHeaderMenuOpen(true) },
+                            size = 46.dp,
                         ) {
-                            Column(modifier = Modifier.padding(vertical = 8.dp)) {
-                                MenuRowItem(
-                                    icon = AsmoIcons.ProfilesGrid,
-                                    label = "Manage Profiles",
-                                    onClick = {
-                                        showHeaderMenu = false
-                                        onOpenManageProfiles()
-                                    },
-                                )
-                                MenuRowItem(
-                                    icon = AsmoIcons.Update,
-                                    label = "Check for Updates",
-                                    onClick = {
-                                        showHeaderMenu = false
-                                        onCheckUpdates()
-                                    },
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp)
-                                        .height(0.75.dp)
-                                        .background(palette.hairlineDivider),
-                                )
-                                MenuRowItem(
-                                    icon = AsmoIcons.Trash,
-                                    label = if (workspaceState.isPrivateMode) {
-                                        "Close All Private Tabs"
-                                    } else {
-                                        "Close All Tabs"
-                                    },
-                                    tint = palette.destructiveRed,
-                                    enabled = allSpaceTabs.isNotEmpty(),
-                                    onClick = {
-                                        showHeaderMenu = false
-                                        onCloseAllTabs()
-                                    },
-                                )
-                            }
+                            Icon(
+                                imageVector = AsmoIcons.MoreHoriz,
+                                contentDescription = "Overview menu",
+                                tint = palette.primaryText,
+                                modifier = Modifier.size(23.dp),
+                            )
+                        }
+
+                        ProfileSelectorPill(
+                            profile = activeProfile,
+                            expanded = isProfileSwitcherOpen,
+                            onClick = onToggleProfileSwitcher,
+                        )
+
+                        LucentCircleButton(
+                            onClick = {
+                                headerController.collapse()
+                                isSearchExpanded = true
+                            },
+                            size = 46.dp,
+                        ) {
+                            Icon(
+                                imageVector = AsmoIcons.Search,
+                                contentDescription = "Search tabs",
+                                tint = palette.primaryText,
+                                modifier = Modifier.size(21.dp),
+                            )
                         }
                     }
                 }
-
-                ProfileSelectorPill(
-                    profile = activeProfile,
-                    expanded = isProfileSwitcherOpen,
-                    onClick = onToggleProfileSwitcher,
-                    modifier = Modifier.align(Alignment.Center),
-                )
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Smooth non-boxy scroll collapse via scale, alpha, and vertical melt
-            if (searchCollapseFraction < 0.99f) {
-                SearchTabsPill(
-                    query = searchQuery,
-                    onQueryChange = { searchQuery = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer {
-                            val p = searchCollapseFraction
-                            alpha = (1f - p * 1.18f).coerceIn(0f, 1f)
-                            val s = 1f - p * 0.08f
-                            scaleX = s
-                            scaleY = s
-                            translationY = -20.dp.toPx() * p
-                        },
-                )
-            }
+            // One UI Pull-Down Expandable Large Centered Title ("Tabs")
+            OneUiPullTitleSpacer(
+                title = "Tabs",
+                controller = headerController,
+            )
         }
+
+        // Morphing Overview Top-Left ••• Menu
+        OverviewHeaderMorphMenu(
+            visible = isHeaderMenuOpen,
+            isPrivateMode = workspaceState.isPrivateMode,
+            hasTabsToClose = allSpaceTabs.isNotEmpty(),
+            onDismiss = { onSetHeaderMenuOpen(false) },
+            onOpenBookmarks = onOpenBookmarks,
+            onOpenManageProfiles = onOpenManageProfiles,
+            onOpenSettings = onOpenSettings,
+            onCloseAllTabs = onCloseAllTabs,
+        )
 
         // Translucent Lucent toast pill for Sync Devices placeholder
         AnimatedVisibility(
@@ -496,6 +519,196 @@ fun TabOverviewScreen(
 }
 
 @Composable
+private fun OverviewHeaderMorphMenu(
+    visible: Boolean,
+    isPrivateMode: Boolean,
+    hasTabsToClose: Boolean,
+    onDismiss: () -> Unit,
+    onOpenBookmarks: () -> Unit,
+    onOpenManageProfiles: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onCloseAllTabs: () -> Unit,
+) {
+    val palette = LocalLucentPalette.current
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(LucentMotion.snappySpring()),
+        exit = fadeOut(LucentMotion.snappySpring()),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(palette.popoverScrim)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+            contentAlignment = Alignment.TopStart,
+        ) {
+            AnimatedVisibility(
+                visible = visible,
+                enter = fadeIn(LucentMotion.snappySpring()) +
+                    scaleIn(
+                        animationSpec = LucentMotion.bubblySpring(),
+                        initialScale = 0.80f,
+                        transformOrigin = TransformOrigin(0.08f, 0.04f),
+                    ),
+                exit = fadeOut(LucentMotion.snappySpring()) +
+                    scaleOut(
+                        animationSpec = LucentMotion.snappySpring(),
+                        targetScale = 0.84f,
+                        transformOrigin = TransformOrigin(0.08f, 0.04f),
+                    ),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .statusBarsPadding()
+                        .padding(start = 16.dp, top = 62.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                ) {
+                    LucentDialogSurface(
+                        modifier = Modifier.widthIn(min = 232.dp, max = 276.dp),
+                    ) {
+                        Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                            MenuRowItem(
+                                icon = AsmoIcons.BookmarksList,
+                                label = "Bookmarks",
+                                onClick = {
+                                    onDismiss()
+                                    onOpenBookmarks()
+                                },
+                            )
+                            MenuRowItem(
+                                icon = AsmoIcons.ProfilesGrid,
+                                label = "Manage Profiles",
+                                onClick = {
+                                    onDismiss()
+                                    onOpenManageProfiles()
+                                },
+                            )
+                            MenuRowItem(
+                                icon = AsmoIcons.SettingsGear,
+                                label = "Settings",
+                                onClick = {
+                                    onDismiss()
+                                    onOpenSettings()
+                                },
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    .height(0.75.dp)
+                                    .background(palette.hairlineDivider),
+                            )
+                            MenuRowItem(
+                                icon = AsmoIcons.Trash,
+                                label = if (isPrivateMode) "Close All Private Tabs" else "Close All Tabs",
+                                tint = palette.destructiveRed,
+                                enabled = hasTabsToClose,
+                                onClick = {
+                                    onDismiss()
+                                    onCloseAllTabs()
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpandedSearchHeaderPill(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onCloseSearch: () -> Unit,
+) {
+    val palette = LocalLucentPalette.current
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+        keyboardController?.show()
+    }
+
+    LucentCapsule(
+        elevated = true,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = AsmoIcons.Search,
+                contentDescription = null,
+                tint = palette.secondaryText,
+                modifier = Modifier.size(19.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = "Search Tabs",
+                        fontFamily = GeistFontFamily,
+                        color = palette.secondaryText.copy(alpha = 0.80f),
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    maxLines = 1,
+                    textStyle = TextStyle(
+                        fontFamily = GeistFontFamily,
+                        color = palette.primaryText,
+                        fontSize = 15.sp,
+                    ),
+                    cursorBrush = SolidColor(palette.accent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(palette.subtleControlFill)
+                    .clickable(onClick = onCloseSearch),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = AsmoIcons.Close,
+                    contentDescription = "Close search",
+                    tint = palette.primaryText,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ProfileSelectorPill(
     profile: BrowserProfile,
     expanded: Boolean,
@@ -553,82 +766,6 @@ private fun ProfileSelectorPill(
 }
 
 @Composable
-private fun SearchTabsPill(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val palette = LocalLucentPalette.current
-    LucentCapsule(
-        modifier = modifier.height(48.dp),
-        elevation = 8.dp,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = AsmoIcons.Search,
-                contentDescription = null,
-                tint = palette.secondaryText,
-                modifier = Modifier.size(19.dp),
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (query.isEmpty()) {
-                    Text(
-                        text = "Search Tabs",
-                        fontFamily = GeistFontFamily,
-                        color = palette.secondaryText.copy(alpha = 0.80f),
-                        fontSize = 15.sp,
-                        maxLines = 1,
-                    )
-                }
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    maxLines = 1,
-                    textStyle = TextStyle(
-                        fontFamily = GeistFontFamily,
-                        color = palette.primaryText,
-                        fontSize = 15.sp,
-                    ),
-                    cursorBrush = SolidColor(palette.accent),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            AnimatedVisibility(
-                visible = query.isNotEmpty(),
-                enter = fadeIn() + scaleIn(initialScale = 0.8f),
-                exit = fadeOut() + scaleOut(targetScale = 0.8f),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(palette.subtleControlFill)
-                        .clickable { onQueryChange("") },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = AsmoIcons.Close,
-                        contentDescription = "Clear search",
-                        tint = palette.secondaryText,
-                        modifier = Modifier.size(13.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun TabPreviewCard(
     tab: BrowserTab,
     isActive: Boolean,
@@ -640,8 +777,8 @@ private fun TabPreviewCard(
     val palette = LocalLucentPalette.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val dismissThresholdPx = with(density) { 86.dp.toPx() }
-    val flingVelocityPxPerSec = with(density) { 460.dp.toPx() }
+    val dismissThresholdPx = with(density) { 84.dp.toPx() }
+    val flingVelocityPxPerSec = with(density) { 440.dp.toPx() }
     val swipeOffsetX = remember(tab.id) { Animatable(0f) }
 
     val cardShape = RoundedCornerShape(24.dp)
@@ -729,7 +866,6 @@ private fun TabPreviewCard(
                 )
             }
 
-            // Close pill pinned top-right (30.dp with crisp 15.dp X)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -752,40 +888,40 @@ private fun TabPreviewCard(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.padding(horizontal = 4.dp),
-        ) {
-            val badgeText = if (tab.isHomeScreen) {
-                "A"
-            } else {
-                tab.displayDomain.firstOrNull()?.uppercaseChar()?.toString() ?: "A"
-            }
-            Box(
-                modifier = Modifier
-                    .size(17.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(accentColor.copy(alpha = 0.20f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = badgeText,
-                    fontFamily = GeistFontFamily,
-                    color = accentColor,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+        // Clean non-iPhone label below card (no boxed "A" or "Home" badge)
+        if (tab.isHomeScreen) {
             Text(
-                text = tab.title.ifBlank { tab.displayDomain },
+                text = "New Tab",
                 fontFamily = GeistFontFamily,
-                color = palette.primaryText,
+                color = palette.secondaryText,
                 fontSize = 13.sp,
                 fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 4.dp),
             )
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 4.dp),
+            ) {
+                Icon(
+                    imageVector = AsmoIcons.Globe,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(13.dp),
+                )
+                Text(
+                    text = tab.title.ifBlank { tab.displayDomain },
+                    fontFamily = GeistFontFamily,
+                    color = palette.primaryText,
+                    fontSize = 13.sp,
+                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -814,16 +950,7 @@ private fun FallbackTabPreview(
                         end = Offset(400f, 600f),
                     ),
                 ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = "asmo",
-                fontFamily = GeistFontFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 21.sp,
-                color = if (palette.isDark) Color.White.copy(alpha = 0.85f) else Color(0xFF151924).copy(alpha = 0.78f),
-            )
-        }
+        )
         return
     }
 
@@ -834,19 +961,19 @@ private fun FallbackTabPreview(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        val monogram = tab.displayDomain.firstOrNull()?.uppercaseChar()?.toString() ?: "A"
+        val monogram = tab.displayDomain.firstOrNull()?.uppercaseChar()?.toString() ?: "W"
         Box(
             modifier = Modifier
-                .size(48.dp)
+                .size(46.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(accentColor.copy(alpha = 0.18f)),
+                .background(accentColor.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = monogram,
                 fontFamily = GeistFontFamily,
                 color = accentColor,
-                fontSize = 21.sp,
+                fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
             )
         }
@@ -882,10 +1009,11 @@ private fun OverviewEmptyState(
     hasSearchQuery: Boolean,
     onClearSearch: () -> Unit,
     onCreateNewTab: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val palette = LocalLucentPalette.current
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .padding(bottom = 104.dp),
         contentAlignment = Alignment.Center,
@@ -919,7 +1047,7 @@ private fun OverviewEmptyState(
                     text = when {
                         hasSearchQuery -> "Try another search phrase or clear your filter."
                         isPrivateMode -> "Private tabs stay separate from your profile tabs and clear when closed."
-                        else -> "Tap + below to open a fresh Home tab."
+                        else -> "Tap + below to open a fresh tab."
                     },
                     fontFamily = GeistFontFamily,
                     color = palette.secondaryText,
@@ -977,7 +1105,6 @@ private fun OverviewBottomDock(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        // Left: Linked Devices (PC Sync placeholder) 56.dp circle
         LucentCircleButton(
             onClick = onSyncDevicesClick,
             size = 56.dp,
@@ -990,7 +1117,6 @@ private fun OverviewBottomDock(
             )
         }
 
-        // Center: Tall 56.dp Segmented [ Private | N Tabs ] Lucent Capsule
         LucentCapsule(
             modifier = Modifier
                 .width(226.dp)
@@ -1078,7 +1204,6 @@ private fun OverviewBottomDock(
             }
         }
 
-        // Right: + New Tab 56.dp circle
         LucentCircleButton(
             onClick = onCreateNewTab,
             size = 56.dp,

@@ -25,14 +25,21 @@ class BrowserTabManager(
     )
 
     private val profileStore = ProfileStore(context)
+    private val preferencesStore = BrowserPreferencesStore(context)
     private val sessions = mutableMapOf<String, TabSession>()
 
     private val _workspaceState = MutableStateFlow(BrowserWorkspaceState())
     val workspaceState: StateFlow<BrowserWorkspaceState> = _workspaceState.asStateFlow()
 
+    private val _bottomBackdropBitmap = MutableStateFlow<Bitmap?>(null)
+    val bottomBackdropBitmap: StateFlow<Bitmap?> = _bottomBackdropBitmap.asStateFlow()
+
+    private var lastStripHeightPx: Int = 180
+
     init {
         val loadedProfiles = profileStore.loadProfiles()
         val activeProfileId = profileStore.loadActiveProfileId(loadedProfiles)
+        val loadedPreferences = preferencesStore.loadState()
         val initialTab = buildTabRecord(
             id = newTabId(),
             url = "",
@@ -51,6 +58,7 @@ class BrowserTabManager(
             privateTabs = emptyList(),
             activeNormalTabIds = mapOf(activeProfileId to initialTab.id),
             activePrivateTabId = null,
+            preferences = loadedPreferences,
         )
     }
 
@@ -104,7 +112,103 @@ class BrowserTabManager(
 
     fun toggleDesktopMode() {
         val controller = activeController() ?: return
-        controller.setDesktopMode(!controller.state.value.isDesktopMode)
+        val nextEnabled = !controller.state.value.isDesktopMode
+        val defaultDesktopScale = _workspaceState.value.preferences.desktopDefaultScale
+        controller.setDesktopMode(enabled = nextEnabled, preferredDesktopScale = defaultDesktopScale)
+    }
+
+    fun setPageScale(scalePercent: Int) {
+        val clamped = AppConfig.clampPageScalePercent(scalePercent)
+        val controller = activeController() ?: return
+        controller.setPageScale(clamped)
+        if (controller.state.value.isDesktopMode) {
+            preferencesStore.saveDesktopDefaultScale(clamped)
+            _workspaceState.update { current ->
+                current.copy(
+                    preferences = current.preferences.copy(desktopDefaultScale = clamped),
+                )
+            }
+        }
+    }
+
+    fun setDesktopDefaultScale(scalePercent: Int) {
+        val clamped = AppConfig.clampPageScalePercent(scalePercent)
+        preferencesStore.saveDesktopDefaultScale(clamped)
+        _workspaceState.update { current ->
+            current.copy(
+                preferences = current.preferences.copy(desktopDefaultScale = clamped),
+            )
+        }
+        val active = activeController()
+        if (active != null && active.state.value.isDesktopMode) {
+            active.setPageScale(clamped)
+        }
+    }
+
+    fun setViewportMode(mode: BottomBarViewportMode) {
+        if (_workspaceState.value.preferences.viewportMode == mode) return
+        preferencesStore.saveViewportMode(mode)
+        _workspaceState.update { current ->
+            current.copy(preferences = current.preferences.copy(viewportMode = mode))
+        }
+    }
+
+    fun toggleActiveTabBookmark(): Boolean {
+        val tab = _workspaceState.value.activeTab ?: return false
+        if (tab.isHomeScreen || tab.url.isBlank()) return false
+
+        val existing = _workspaceState.value.preferences.bookmarks
+        val alreadyBookmarked = existing.any { it.url == tab.url }
+        val updated = if (alreadyBookmarked) {
+            existing.filterNot { it.url == tab.url }
+        } else {
+            val entry = BookmarkEntry(
+                id = UUID.randomUUID().toString(),
+                title = tab.title.ifBlank { tab.displayDomain },
+                url = tab.url,
+                createdAtMs = System.currentTimeMillis(),
+            )
+            listOf(entry) + existing
+        }
+        preferencesStore.saveBookmarks(updated)
+        _workspaceState.update { current ->
+            current.copy(preferences = current.preferences.copy(bookmarks = updated))
+        }
+        return !alreadyBookmarked
+    }
+
+    fun removeBookmark(bookmarkId: String) {
+        val updated = _workspaceState.value.preferences.bookmarks.filterNot { it.id == bookmarkId }
+        preferencesStore.saveBookmarks(updated)
+        _workspaceState.update { current ->
+            current.copy(preferences = current.preferences.copy(bookmarks = updated))
+        }
+    }
+
+    fun openBookmark(bookmark: BookmarkEntry) {
+        loadInput(bookmark.url)
+    }
+
+    fun requestBottomBackdropSample(stripHeightPx: Int = lastStripHeightPx) {
+        lastStripHeightPx = stripHeightPx.coerceAtLeast(32)
+        val activeId = _workspaceState.value.activeTabId ?: run {
+            _bottomBackdropBitmap.value = null
+            return
+        }
+        val controller = sessions[activeId]?.controller
+        if (controller == null || controller.state.value.isHomeScreen) {
+            _bottomBackdropBitmap.value = null
+            return
+        }
+        controller.captureBottomBackdropStrip(lastStripHeightPx) { sampled ->
+            if (sampled != null && _workspaceState.value.activeTabId == activeId) {
+                _bottomBackdropBitmap.value = sampled
+            }
+        }
+    }
+
+    fun clearBottomBackdropSample() {
+        _bottomBackdropBitmap.value = null
     }
 
     fun captureActiveTabPreview(onComplete: (() -> Unit)? = null) {
@@ -460,9 +564,26 @@ class BrowserTabManager(
         isPrivate: Boolean,
     ) {
         val controller = BrowserController(initialUrl = tab.url)
+        controller.onPageVisualReady = {
+            if (_workspaceState.value.activeTabId == tab.id) {
+                controller.capturePreview { bitmap ->
+                    if (bitmap != null) {
+                        updateTabPreview(tab.id, bitmap)
+                    }
+                }
+            }
+        }
+        controller.onBackdropSampleRequested = {
+            if (_workspaceState.value.activeTabId == tab.id) {
+                requestBottomBackdropSample()
+            }
+        }
         val job = scope.launch {
             controller.state.collect { browserState ->
                 updateTabFromController(tab.id, browserState)
+                if (browserState.isHomeScreen && _workspaceState.value.activeTabId == tab.id) {
+                    _bottomBackdropBitmap.value = null
+                }
             }
         }
         sessions[tab.id] = TabSession(
@@ -503,6 +624,7 @@ class BrowserTabManager(
                 canGoBack = browserState.canGoBack,
                 canGoForward = browserState.canGoForward,
                 isDesktopMode = browserState.isDesktopMode,
+                pageScalePercent = browserState.pageScalePercent,
                 isHomeScreen = browserState.isHomeScreen,
                 scrollDirection = browserState.scrollDirection,
                 scrollEventSeq = browserState.scrollEventSeq,

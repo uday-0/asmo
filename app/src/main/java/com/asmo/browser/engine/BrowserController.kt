@@ -1,7 +1,7 @@
 package com.asmo.browser.engine
 
 import android.graphics.Bitmap
-import android.os.Build
+import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
@@ -34,6 +34,11 @@ class BrowserController(
     private var wpeView: WPEView? = null
     // WKWebView initializes canGoBack/canGoForward to true until onTitleChanged fires.
     private var hasEngineNavigationState = false
+    private var isPreviewInFlight = false
+    private var isBackdropStripInFlight = false
+
+    var onPageVisualReady: (() -> Unit)? = null
+    var onBackdropSampleRequested: (() -> Unit)? = null
 
     val attachedView: WPEView?
         get() = wpeView
@@ -47,13 +52,26 @@ class BrowserController(
         view.settings.mediaPlaybackRequiresUserGesture = false
         applyDesktopUserAgent(view, _state.value.isDesktopMode)
 
-        (view as? AsmoWebView)?.onScrollDirectionChanged = { direction ->
-            if (!_state.value.isHomeScreen) {
-                _state.update { current ->
-                    current.copy(
-                        scrollDirection = direction,
-                        scrollEventSeq = current.scrollEventSeq + 1,
-                    )
+        (view as? AsmoWebView)?.let { asmoView ->
+            asmoView.onScrollDirectionChanged = { direction ->
+                if (!_state.value.isHomeScreen) {
+                    _state.update { current ->
+                        current.copy(
+                            scrollDirection = direction,
+                            scrollEventSeq = current.scrollEventSeq + 1,
+                        )
+                    }
+                }
+            }
+            asmoView.onBackdropSampleTick = {
+                if (!_state.value.isHomeScreen) {
+                    onBackdropSampleRequested?.invoke()
+                }
+            }
+            asmoView.onScrollIdle = {
+                if (!_state.value.isHomeScreen) {
+                    onBackdropSampleRequested?.invoke()
+                    onPageVisualReady?.invoke()
                 }
             }
         }
@@ -79,6 +97,7 @@ class BrowserController(
                 override fun onPageFinished(view: WPEView, url: String) {
                     if (_state.value.isHomeScreen) return
                     (view as? AsmoWebView)?.onPageFinished()
+                    applyCurrentPageScale(view)
                     val activeUrl = resolveActiveUrl(view, url)
                     _state.update { current ->
                         current.copy(
@@ -89,6 +108,15 @@ class BrowserController(
                             canGoForward = if (hasEngineNavigationState) view.canGoForward() else false,
                         )
                     }
+                    mainHandler.postDelayed(
+                        {
+                            if (!_state.value.isHomeScreen && wpeView === view) {
+                                onBackdropSampleRequested?.invoke()
+                                onPageVisualReady?.invoke()
+                            }
+                        },
+                        160L,
+                    )
                 }
             },
         )
@@ -129,7 +157,11 @@ class BrowserController(
     }
 
     fun detach(view: WPEView) {
-        (view as? AsmoWebView)?.onScrollDirectionChanged = null
+        (view as? AsmoWebView)?.let {
+            it.onScrollDirectionChanged = null
+            it.onBackdropSampleTick = null
+            it.onScrollIdle = null
+        }
         if (wpeView === view) {
             wpeView = null
         }
@@ -147,6 +179,7 @@ class BrowserController(
             returnToHomeScreen()
             return
         }
+        (wpeView as? AsmoWebView)?.resetVisualZoom()
         _state.update { current ->
             current.copy(
                 currentUrl = url,
@@ -166,6 +199,7 @@ class BrowserController(
         if (_state.value.isHomeScreen) return false
         val view = wpeView
         if (view != null && hasEngineNavigationState && view.canGoBack()) {
+            (view as? AsmoWebView)?.resetVisualZoom()
             view.goBack()
             return true
         }
@@ -176,6 +210,7 @@ class BrowserController(
     fun goForward() {
         val view = wpeView ?: return
         if (!_state.value.isHomeScreen && _state.value.canGoForward && view.canGoForward()) {
+            (view as? AsmoWebView)?.resetVisualZoom()
             view.goForward()
         }
     }
@@ -192,6 +227,7 @@ class BrowserController(
 
     fun returnToHomeScreen() {
         hasEngineNavigationState = false
+        (wpeView as? AsmoWebView)?.resetVisualZoom()
         wpeView?.let { view ->
             view.stopLoading()
             view.loadUrl("about:blank")
@@ -211,9 +247,14 @@ class BrowserController(
         }
     }
 
-    fun setDesktopMode(enabled: Boolean) {
+    fun setDesktopMode(enabled: Boolean, preferredDesktopScale: Int = AppConfig.DEFAULT_PAGE_SCALE_PERCENT) {
         if (_state.value.isDesktopMode == enabled) return
-        _state.update { it.copy(isDesktopMode = enabled) }
+        val nextScale = if (enabled) {
+            AppConfig.clampPageScalePercent(preferredDesktopScale)
+        } else {
+            AppConfig.DEFAULT_PAGE_SCALE_PERCENT
+        }
+        _state.update { it.copy(isDesktopMode = enabled, pageScalePercent = nextScale) }
         val view = wpeView ?: return
         applyDesktopUserAgent(view, enabled)
         if (!_state.value.isHomeScreen) {
@@ -221,8 +262,26 @@ class BrowserController(
         }
     }
 
-    fun capturePreview(maxWidthPx: Int = 360, onCaptured: (Bitmap?) -> Unit) {
-        if (_state.value.isHomeScreen || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+    fun setPageScale(scalePercent: Int) {
+        val clamped = AppConfig.clampPageScalePercent(scalePercent)
+        _state.update { it.copy(pageScalePercent = clamped) }
+        val view = wpeView ?: return
+        if (!_state.value.isHomeScreen) {
+            applyCurrentPageScale(view)
+            mainHandler.postDelayed(
+                {
+                    if (wpeView === view && !_state.value.isHomeScreen) {
+                        onBackdropSampleRequested?.invoke()
+                        onPageVisualReady?.invoke()
+                    }
+                },
+                90L,
+            )
+        }
+    }
+
+    fun capturePreview(maxWidthPx: Int = 440, onCaptured: (Bitmap?) -> Unit) {
+        if (_state.value.isHomeScreen || isPreviewInFlight) {
             onCaptured(null)
             return
         }
@@ -250,11 +309,13 @@ class BrowserController(
             return
         }
 
+        isPreviewInFlight = true
         try {
             PixelCopy.request(
                 surfaceView,
                 bitmap,
                 { copyResult ->
+                    isPreviewInFlight = false
                     if (copyResult == PixelCopy.SUCCESS) {
                         onCaptured(bitmap)
                     } else {
@@ -265,19 +326,92 @@ class BrowserController(
                 mainHandler,
             )
         } catch (_: Throwable) {
+            isPreviewInFlight = false
+            bitmap.recycle()
+            onCaptured(null)
+        }
+    }
+
+    fun captureBottomBackdropStrip(stripHeightPx: Int, onCaptured: (Bitmap?) -> Unit) {
+        if (_state.value.isHomeScreen || isBackdropStripInFlight) {
+            onCaptured(null)
+            return
+        }
+        val view = wpeView ?: run {
+            onCaptured(null)
+            return
+        }
+        val surfaceView = findSurfaceView(view) ?: run {
+            onCaptured(null)
+            return
+        }
+        val surface = surfaceView.holder?.surface
+        if (surface == null || !surface.isValid || surfaceView.width <= 0 || surfaceView.height <= 0) {
+            onCaptured(null)
+            return
+        }
+
+        val clampedStrip = stripHeightPx.coerceIn(16, surfaceView.height)
+        val srcRect = Rect(
+            0,
+            (surfaceView.height - clampedStrip).coerceAtLeast(0),
+            surfaceView.width,
+            surfaceView.height,
+        )
+        val destWidth = surfaceView.width.coerceAtMost(240).coerceAtLeast(1)
+        val destHeight = ((destWidth.toFloat() / surfaceView.width.toFloat()) * clampedStrip)
+            .roundToInt()
+            .coerceIn(16, 96)
+
+        val bitmap = try {
+            Bitmap.createBitmap(destWidth, destHeight, Bitmap.Config.ARGB_8888)
+        } catch (_: Throwable) {
+            onCaptured(null)
+            return
+        }
+
+        isBackdropStripInFlight = true
+        try {
+            PixelCopy.request(
+                surfaceView,
+                srcRect,
+                bitmap,
+                { copyResult ->
+                    isBackdropStripInFlight = false
+                    if (copyResult == PixelCopy.SUCCESS) {
+                        onCaptured(bitmap)
+                    } else {
+                        bitmap.recycle()
+                        onCaptured(null)
+                    }
+                },
+                mainHandler,
+            )
+        } catch (_: Throwable) {
+            isBackdropStripInFlight = false
             bitmap.recycle()
             onCaptured(null)
         }
     }
 
     fun destroy() {
-        (wpeView as? AsmoWebView)?.onScrollDirectionChanged = null
+        onPageVisualReady = null
+        onBackdropSampleRequested = null
+        (wpeView as? AsmoWebView)?.let {
+            it.onScrollDirectionChanged = null
+            it.onBackdropSampleTick = null
+            it.onScrollIdle = null
+        }
         wpeView?.destroy()
         wpeView = null
     }
 
     private fun applyDesktopUserAgent(view: WPEView, desktop: Boolean) {
         view.settings.setUserAgentString(if (desktop) AppConfig.DESKTOP_USER_AGENT else null)
+    }
+
+    private fun applyCurrentPageScale(view: WPEView) {
+        view.evaluateJavascript(WebPageJsScripts.buildPageScaleCall(_state.value.pageScalePercent), null)
     }
 
     private fun findSurfaceView(group: ViewGroup): SurfaceView? {
