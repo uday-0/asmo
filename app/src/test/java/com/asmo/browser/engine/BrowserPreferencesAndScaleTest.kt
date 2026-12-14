@@ -42,9 +42,13 @@ class BrowserPreferencesAndScaleTest {
         assertEquals(115, AppConfig.clampTextSizePercent(114))
         assertEquals(150, AppConfig.clampTextSizePercent(210))
 
-        assertEquals(50, AppConfig.clampDarkBrightnessPercent(20))
+        assertEquals(60, AppConfig.clampDarkBrightnessPercent(20))
         assertEquals(90, AppConfig.clampDarkBrightnessPercent(90))
         assertEquals(100, AppConfig.clampDarkBrightnessPercent(140))
+
+        assertEquals(0, AppConfig.clampDarkIntensityPercent(-10))
+        assertEquals(70, AppConfig.clampDarkIntensityPercent(70))
+        assertEquals(100, AppConfig.clampDarkIntensityPercent(150))
     }
 
     @Test
@@ -63,21 +67,43 @@ class BrowserPreferencesAndScaleTest {
     }
 
     @Test
-    fun `dark mode script respects media elements and brightness`() {
+    fun `force dark mode script never inverts roots or media and tunes intensity & brightness`() {
         val disabledJs = WebPageJsScripts.buildWebsiteDarkModeCall(
-            enabled = false,
+            forceDarkEnabled = false,
             respectSiteDarkTheme = true,
+            intensityPercent = 70,
             brightnessPercent = 90,
         )
         assertTrue(disabledJs.contains("if (!false)"))
+        assertFalse(disabledJs.contains("invert("))
+        assertFalse(disabledJs.contains("hue-rotate("))
+
+        val softPalette = WebPageJsScripts.computeForceDarkPalette(0)
+        val defaultPalette = WebPageJsScripts.computeForceDarkPalette(70)
+        val amoledPalette = WebPageJsScripts.computeForceDarkPalette(100)
+        assertEquals("#000000", amoledPalette.pageBgHex)
+        assertTrue(softPalette.pageBgHex != amoledPalette.pageBgHex)
+        assertTrue(defaultPalette.pageBgHex != amoledPalette.pageBgHex)
 
         val enabledJs = WebPageJsScripts.buildWebsiteDarkModeCall(
-            enabled = true,
+            forceDarkEnabled = true,
             respectSiteDarkTheme = true,
+            intensityPercent = 100,
             brightnessPercent = 85,
         )
+        assertFalse(enabledJs.contains("invert("))
+        assertFalse(enabledJs.contains("hue-rotate("))
+        assertTrue(enabledJs.contains("background-color: #000000"))
         assertTrue(enabledJs.contains("brightness(0.85)"))
-        assertTrue(enabledJs.contains("img, video, picture, canvas, svg"))
+        assertTrue(enabledJs.contains("img, picture, video, canvas, svg"))
+    }
+
+    @Test
+    fun `find in page and long press js builders generate valid escaped invocations`() {
+        val findJs = WebPageJsScripts.buildFindInPageCall("asmo's \"test\"", 2)
+        assertTrue(findJs.contains("\"asmo's \\\"test\\\"\""))
+        assertTrue(findJs.contains("data-asmo-find"))
+        assertTrue(WebPageJsScripts.INSTALL_LONG_PRESS_LISTENER_JS.contains("__asmoLongPressInstalled"))
     }
 
     @Test
@@ -119,8 +145,9 @@ class BrowserPreferencesAndScaleTest {
         val defaults = BrowserPreferencesState()
         assertEquals(HomeGradientPreset.LUMINOUS_PASTEL, defaults.homeGradientPreset)
         assertEquals(LucentGlassIntensity.BALANCED, defaults.lucentGlassIntensity)
-        assertTrue(defaults.colorfulTabAccents)
         assertEquals(FluidMotionStyle.BUBBLY, defaults.fluidMotionStyle)
+        assertEquals(70, defaults.webDarkIntensityPercent)
+        assertEquals(90, defaults.webDarkBrightnessPercent)
         assertTrue(defaults.hapticsEnabled)
 
         assertFalse(defaults.lockSecretMode)

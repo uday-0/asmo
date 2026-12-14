@@ -556,7 +556,7 @@ fun VideoFullscreenGestureOverlay(
                             Icon(
                                 imageVector = if (volumeFraction < 0.02f) AsmoIcons.VolumeMuted else AsmoIcons.VolumeHigh,
                                 contentDescription = null,
-                                tint = Color(0xFF5AA2FF),
+                                tint = Color.White,
                                 modifier = Modifier.size(19.dp),
                             )
                             Box(
@@ -571,7 +571,7 @@ fun VideoFullscreenGestureOverlay(
                                         .fillMaxWidth(volumeFraction)
                                         .height(5.dp)
                                         .clip(CircleShape)
-                                        .background(Color(0xFF5AA2FF)),
+                                        .background(Color.White),
                                 )
                             }
                             Text(
@@ -747,7 +747,7 @@ fun VideoFullscreenGestureOverlay(
                         valueRange = 0f..safeDuration,
                         colors = SliderDefaults.colors(
                             thumbColor = Color.White,
-                            activeTrackColor = Color(0xFF0A84FF),
+                            activeTrackColor = Color.White,
                             inactiveTrackColor = Color.White.copy(alpha = 0.28f),
                         ),
                     )

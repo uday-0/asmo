@@ -50,18 +50,18 @@ data class BrowserProfile(
             id = DEFAULT_PROFILE_ID,
             name = "Personal",
             iconKey = ProfileIconKey.PERSON,
-            accentTint = 0xFF0A84FFL,
+            accentTint = 0xFF3A414FL,
             isDefault = true,
         )
 
         val ACCENT_OPTIONS = listOf(
-            0xFF0A84FFL, // iOS Sky Blue
-            0xFFFF4F79L, // Coral Pink
-            0xFF28CD8AL, // Fresh Mint
-            0xFFFF9F0AL, // Bright Amber
-            0xFF5E5CE6L, // Indigo
-            0xFFBF5AF2L, // Lavender
-            0xFF32ADE6L, // Cyan
+            0xFF3A414FL, // Obsidian Slate
+            0xFF5A6373L, // Graphite
+            0xFF7B8596L, // Cool Silver
+            0xFF282D36L, // Deep Charcoal
+            0xFF6B6E78L, // Pewter
+            0xFF4A5362L, // Iron Gray
+            0xFF8C96A6L, // Steel Mist
         )
     }
 }

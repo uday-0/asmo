@@ -17,43 +17,50 @@ object WebScrollJsScripts {
           }
 
           var state = {
-            lastY: getWindowScrollTop(),
-            lastReportY: getWindowScrollTop(),
+            anchorY: getWindowScrollTop(),
             dir: 'none',
-            seq: 0
+            seq: 0,
+            rafPending: false
           };
           window.__asmoScrollState = state;
 
-          var DEADZONE_PX = 12;
-          var REPEAT_DOWN_PX = 64;
+          var DEADZONE_PX = 24;
 
-          function updateDirection(currentY, prevY) {
-            if (currentY <= 4) {
+          function evaluateDirection() {
+            state.rafPending = false;
+            var currentY = getWindowScrollTop();
+            if (currentY <= 8) {
+              state.anchorY = currentY;
               if (state.dir !== 'up') {
                 state.dir = 'up';
-                state.lastReportY = currentY;
                 state.seq += 1;
               }
-              return currentY;
+              return;
             }
-            var delta = currentY - prevY;
-            if (Math.abs(delta) < DEADZONE_PX) {
-              return prevY;
+            var delta = currentY - state.anchorY;
+            if (delta >= DEADZONE_PX) {
+              state.anchorY = currentY;
+              if (state.dir !== 'down') {
+                state.dir = 'down';
+                state.seq += 1;
+              }
+            } else if (delta <= -DEADZONE_PX) {
+              state.anchorY = currentY;
+              if (state.dir !== 'up') {
+                state.dir = 'up';
+                state.seq += 1;
+              }
             }
-            var nextDir = delta > 0 ? 'down' : 'up';
-            if (state.dir !== nextDir) {
-              state.dir = nextDir;
-              state.lastReportY = currentY;
-              state.seq += 1;
-            } else if (nextDir === 'down' && (currentY - state.lastReportY) >= REPEAT_DOWN_PX) {
-              state.lastReportY = currentY;
-              state.seq += 1;
-            }
-            return currentY;
           }
 
           window.addEventListener('scroll', function() {
-            state.lastY = updateDirection(getWindowScrollTop(), state.lastY);
+            if (state.rafPending) return;
+            state.rafPending = true;
+            if (typeof window.requestAnimationFrame === 'function') {
+              window.requestAnimationFrame(evaluateDirection);
+            } else {
+              evaluateDirection();
+            }
           }, { passive: true });
         })();
     """.trimIndent()

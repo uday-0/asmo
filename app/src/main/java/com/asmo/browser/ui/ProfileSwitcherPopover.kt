@@ -124,7 +124,7 @@ fun ProfileSwitcherPopover(
 
                             profiles.forEachIndexed { index, profile ->
                                 val isSelected = profile.id == activeProfileId
-                                val tint = Color(profile.accentTint)
+                                val monochromeAccent = palette.accent
                                 val count = profileTabCounts[profile.id] ?: 0
 
                                 Row(
@@ -150,7 +150,7 @@ fun ProfileSwitcherPopover(
                                             Icon(
                                                 imageVector = AsmoIcons.Check,
                                                 contentDescription = "Active profile",
-                                                tint = tint,
+                                                tint = monochromeAccent,
                                                 modifier = Modifier.size(16.dp),
                                             )
                                         }
@@ -184,7 +184,7 @@ fun ProfileSwitcherPopover(
                                         modifier = Modifier
                                             .clip(CircleShape)
                                             .background(
-                                                if (isSelected) tint.copy(alpha = 0.16f)
+                                                if (isSelected) palette.accent.copy(alpha = 0.14f)
                                                 else palette.subtleControlFill,
                                             )
                                             .padding(horizontal = 9.dp, vertical = 3.dp),
@@ -195,7 +195,7 @@ fun ProfileSwitcherPopover(
                                             style = TextStyle(
                                                 fontFamily = GeistFontFamily,
                                                 fontFeatureSettings = "tnum",
-                                                color = if (isSelected) tint else palette.secondaryText,
+                                                color = if (isSelected) monochromeAccent else palette.secondaryText,
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                             ),

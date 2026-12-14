@@ -1,7 +1,6 @@
 package com.asmo.browser.engine
 
 import android.graphics.Bitmap
-import android.graphics.Rect
 import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
@@ -35,11 +34,18 @@ data class PendingSslWarning(
     val cancel: () -> Unit,
 )
 
+data class PendingWebContextMenu(
+    val linkUrl: String? = null,
+    val imageUrl: String? = null,
+    val text: String = "",
+)
+
 data class WebPageRuntimePolicy(
     val searchEngine: SearchEngine = SearchEngine.GOOGLE,
     val viewportMode: BottomBarViewportMode = BottomBarViewportMode.SMART_FLOATING,
     val darkModeForWebsites: Boolean = false,
     val useWebsiteDarkTheme: Boolean = true,
+    val webDarkIntensityPercent: Int = AppConfig.DEFAULT_DARK_INTENSITY_PERCENT,
     val webDarkBrightnessPercent: Int = AppConfig.DEFAULT_DARK_BRIGHTNESS_PERCENT,
     val pageTextSizePercent: Int = AppConfig.DEFAULT_TEXT_SIZE_PERCENT,
     val blockPopups: Boolean = true,
@@ -56,13 +62,22 @@ data class WebPageRuntimePolicy(
 
 class BrowserController(
     initialUrl: String = "",
+    initialTitle: String = "",
+    initialDesktopMode: Boolean = false,
+    initialPageScalePercent: Int = AppConfig.DEFAULT_PAGE_SCALE_PERCENT,
     private val shieldRepository: ShieldRuleRepository? = null,
 ) {
     private val startsAtHome = initialUrl.isBlank()
     private val _state = MutableStateFlow(
         BrowserState(
             currentUrl = initialUrl,
-            title = if (startsAtHome) "Home" else UrlResolver.extractDisplayDomain(initialUrl),
+            title = if (startsAtHome) {
+                "Home"
+            } else {
+                initialTitle.ifBlank { UrlResolver.extractDisplayDomain(initialUrl) }
+            },
+            isDesktopMode = initialDesktopMode,
+            pageScalePercent = AppConfig.clampPageScalePercent(initialPageScalePercent),
             isHomeScreen = startsAtHome,
         ),
     )
@@ -73,7 +88,6 @@ class BrowserController(
     // WKWebView initializes canGoBack/canGoForward to true until onTitleChanged fires.
     private var hasEngineNavigationState = false
     private var isPreviewInFlight = false
-    private var isBackdropStripInFlight = false
     private var navGeneration = 0
     private var isDestroyed = false
     private var runtimePolicy = WebPageRuntimePolicy()
@@ -85,7 +99,9 @@ class BrowserController(
     val videoState: StateFlow<WebVideoState> = _videoState.asStateFlow()
 
     var onPageVisualReady: (() -> Unit)? = null
-    var onBackdropSampleRequested: (() -> Unit)? = null
+    var onPageVisited: ((url: String, title: String) -> Unit)? = null
+    var onDownloadRequested: ((url: String) -> Unit)? = null
+    var onContextMenuRequested: ((PendingWebContextMenu) -> Unit)? = null
     var onShieldBlockedDelta: ((Long) -> Unit)? = null
     var onTrackersStrippedDelta: ((Long) -> Unit)? = null
     var onPopupsBlockedDelta: ((Long) -> Unit)? = null
@@ -106,9 +122,9 @@ class BrowserController(
             }
             pollPrivacyAndVideoTick(view)
             val intervalMs = if (_videoState.value.isFullscreen && _videoState.value.isPlaying) {
-                320L
+                400L
             } else {
-                650L
+                1000L
             }
             isPollScheduled = true
             mainHandler.postDelayed(this, intervalMs)
@@ -140,15 +156,9 @@ class BrowserController(
                     }
                 }
             }
-            asmoView.onBackdropSampleTick = {
-                if (!isDestroyed && wpeView === view && !_state.value.isHomeScreen) {
-                    onBackdropSampleRequested?.invoke()
-                }
-            }
             asmoView.onScrollIdle = {
                 if (!isDestroyed && wpeView === view && !_state.value.isHomeScreen) {
                     pollBlockedAdsCount(view)
-                    onBackdropSampleRequested?.invoke()
                     onPageVisualReady?.invoke()
                 }
             }
@@ -169,6 +179,7 @@ class BrowserController(
                             scrollDirection = WebScrollDirection.UP,
                             scrollEventSeq = current.scrollEventSeq + 1,
                             blockedAdsCount = 0,
+                            loadError = null,
                         )
                     }
                     applyShieldRules(view, activeUrl)
@@ -180,6 +191,8 @@ class BrowserController(
                     val activeUrl = resolveActiveUrl(view, url) ?: _state.value.currentUrl
                     applyVisualAndLayoutPolicies(view)
                     applyShieldRules(view, activeUrl)
+                    safeEvalJs(view, WebPageJsScripts.INSTALL_LONG_PRESS_LISTENER_JS)
+                    safeEvalJs(view, VideoAssistantJsBridge.INSTALL_VIDEO_EVENTS_JS)
                     schedulePrivacyAndVideoPolling()
                     _state.update { current ->
                         current.copy(
@@ -190,21 +203,10 @@ class BrowserController(
                             canGoForward = if (hasEngineNavigationState) view.canGoForward() else false,
                         )
                     }
+                    if (activeUrl.isNotBlank() && _state.value.loadError == null) {
+                        onPageVisited?.invoke(activeUrl, _state.value.title)
+                    }
                     val scheduledGen = navGeneration
-                    mainHandler.postDelayed(
-                        {
-                            if (!isDestroyed &&
-                                scheduledGen == navGeneration &&
-                                wpeView === view &&
-                                view.isAttachedToWindow &&
-                                !_state.value.isHomeScreen
-                            ) {
-                                onBackdropSampleRequested?.invoke()
-                                onPageVisualReady?.invoke()
-                            }
-                        },
-                        160L,
-                    )
                     mainHandler.postDelayed(
                         {
                             if (!isDestroyed &&
@@ -215,10 +217,51 @@ class BrowserController(
                             ) {
                                 applyVisualAndLayoutPolicies(view)
                                 applyShieldRules(view, _state.value.currentUrl)
+                                onPageVisualReady?.invoke()
                             }
                         },
-                        480L,
+                        450L,
                     )
+                }
+
+                override fun onReceivedHttpError(
+                    view: WPEView,
+                    request: org.wpewebkit.wpeview.WPEResourceRequest,
+                    errorResponse: org.wpewebkit.wpeview.WPEResourceResponse,
+                ) {
+                    if (isDestroyed || wpeView !== view || _state.value.isHomeScreen) return
+                    val reqUrl = request.url?.toString()?.trim().orEmpty()
+                    val currentUrl = _state.value.currentUrl.trim()
+                    val code = errorResponse.statusCode
+                    val sameMainTarget = reqUrl.isNotEmpty() && (
+                        reqUrl.equals(currentUrl, ignoreCase = true) ||
+                            reqUrl.trimEnd('/').equals(currentUrl.trimEnd('/'), ignoreCase = true)
+                        )
+                    val mime = errorResponse.mimeType.orEmpty()
+                    val htmlOrEmpty = mime.isBlank() || mime.contains("html", ignoreCase = true)
+                    if (sameMainTarget && htmlOrEmpty && (code == 0 || code >= 500 || code == 404)) {
+                        val title = when (code) {
+                            404 -> "Page Not Found (404)"
+                            in 500..599 -> "Server Error ($code)"
+                            else -> "Unable to Load Page"
+                        }
+                        val detail = when (code) {
+                            404 -> "The page you requested could not be found on this server."
+                            in 500..599 -> "The server encountered an issue while loading this page."
+                            else -> "Check your internet connection and try again."
+                        }
+                        _state.update { current ->
+                            current.copy(
+                                isLoading = false,
+                                loadError = PageLoadError(
+                                    url = reqUrl,
+                                    title = title,
+                                    description = detail,
+                                    statusCode = code.takeIf { it > 0 },
+                                ),
+                            )
+                        }
+                    }
                 }
 
                 override fun onReceivedSslError(
@@ -287,6 +330,10 @@ class BrowserController(
                             canGoForward = view.canGoForward(),
                         )
                     }
+                    val visitedUrl = activeUrl ?: _state.value.currentUrl
+                    if (visitedUrl.isNotBlank() && title.isNotBlank() && _state.value.loadError == null) {
+                        onPageVisited?.invoke(visitedUrl, title)
+                    }
                 }
 
                 override fun onShowCustomView(
@@ -323,7 +370,6 @@ class BrowserController(
         onVideoStateChanged?.invoke(_videoState.value)
         (view as? AsmoWebView)?.let {
             it.onScrollDirectionChanged = null
-            it.onBackdropSampleTick = null
             it.onScrollIdle = null
         }
         if (wpeView === view) {
@@ -431,11 +477,45 @@ class BrowserController(
         val view = wpeView ?: return
         if (isDestroyed || _state.value.isHomeScreen) return
         val script = if (runtimePolicy.viewportMode == BottomBarViewportMode.SMART_FLOATING) {
-            WebPageJsScripts.buildSmartFooterLiftCall(barLiftCssPx, scrollPadCssPx)
+            WebPageJsScripts.buildUpdateFooterOffsetCall(barLiftCssPx, scrollPadCssPx)
         } else {
             WebPageJsScripts.CLEAR_SMART_FOOTER_LIFT_CALL
         }
         safeEvalJs(view, script)
+    }
+
+    fun findInPage(query: String, activeIndex: Int, onResult: (activeZeroIdx: Int, totalMatches: Int) -> Unit) {
+        val view = wpeView ?: run {
+            onResult(0, 0)
+            return
+        }
+        if (isDestroyed || _state.value.isHomeScreen) {
+            onResult(0, 0)
+            return
+        }
+        if (query.isBlank()) {
+            clearFindInPage()
+            onResult(0, 0)
+            return
+        }
+        safeEvalJs(view, WebPageJsScripts.buildFindInPageCall(query, activeIndex)) { raw ->
+            val cleaned = raw?.trim()?.trim('"') ?: ""
+            val parts = cleaned.split(':')
+            if (parts.size == 2) {
+                val active = parts[0].toIntOrNull() ?: 0
+                val total = parts[1].toIntOrNull() ?: 0
+                onResult(active, total)
+            } else {
+                onResult(0, 0)
+            }
+        }
+    }
+
+    fun clearFindInPage() {
+        val view = wpeView ?: return
+        if (!isDestroyed) {
+            safeEvalJs(view, WebPageJsScripts.CLEAR_FIND_IN_PAGE_CALL)
+        }
     }
 
     fun loadInput(input: String) {
@@ -454,6 +534,10 @@ class BrowserController(
             if (runtimePolicy.askBeforeExternalApps) {
                 onExternalAppRequested?.invoke(url)
             }
+            return
+        }
+        if (com.asmo.browser.downloads.DownloadsRepository.looksLikeDownloadableFileUrl(url)) {
+            onDownloadRequested?.invoke(url)
             return
         }
         val processed = PrivacyUrlProcessor.processNavigationUrl(
@@ -490,6 +574,7 @@ class BrowserController(
                 scrollDirection = WebScrollDirection.UP,
                 scrollEventSeq = current.scrollEventSeq + 1,
                 blockedAdsCount = 0,
+                loadError = null,
             )
         }
         wpeView?.loadUrl(finalUrl)
@@ -500,6 +585,7 @@ class BrowserController(
         val view = wpeView
         if (view != null && hasEngineNavigationState && view.canGoBack()) {
             (view as? AsmoWebView)?.resetVisualZoom()
+            _state.update { it.copy(loadError = null) }
             view.goBack()
             return true
         }
@@ -511,13 +597,25 @@ class BrowserController(
         val view = wpeView ?: return
         if (!_state.value.isHomeScreen && _state.value.canGoForward && view.canGoForward()) {
             (view as? AsmoWebView)?.resetVisualZoom()
+            _state.update { it.copy(loadError = null) }
             view.goForward()
         }
     }
 
     fun reload() {
         if (_state.value.isHomeScreen) return
-        wpeView?.reload()
+        val hadError = _state.value.loadError != null
+        val targetUrl = _state.value.currentUrl
+        _state.update { it.copy(loadError = null, isLoading = true) }
+        val view = wpeView ?: return
+        val activeViewUrl = view.url?.takeIf { it.isNotBlank() && it != "about:blank" }
+        if (hadError || activeViewUrl == null) {
+            if (targetUrl.isNotBlank()) {
+                view.loadUrl(targetUrl)
+            }
+        } else {
+            view.reload()
+        }
     }
 
     fun stopLoading() {
@@ -552,6 +650,7 @@ class BrowserController(
                 scrollDirection = WebScrollDirection.NONE,
                 scrollEventSeq = current.scrollEventSeq + 1,
                 blockedAdsCount = 0,
+                loadError = null,
             )
         }
     }
@@ -586,16 +685,15 @@ class BrowserController(
                         view.isAttachedToWindow &&
                         !_state.value.isHomeScreen
                     ) {
-                        onBackdropSampleRequested?.invoke()
                         onPageVisualReady?.invoke()
                     }
                 },
-                90L,
+                140L,
             )
         }
     }
 
-    fun capturePreview(maxWidthPx: Int = 440, onCaptured: (Bitmap?) -> Unit) {
+    fun capturePreview(maxWidthPx: Int = 540, onCaptured: (Bitmap?) -> Unit) {
         if (isDestroyed || _state.value.isHomeScreen || isPreviewInFlight) {
             onCaptured(null)
             return
@@ -622,7 +720,7 @@ class BrowserController(
             return
         }
 
-        val targetWidth = surfaceView.width.coerceAtMost(maxWidthPx).coerceAtLeast(1)
+        val targetWidth = (surfaceView.width * 0.5f).roundToInt().coerceIn(1, maxWidthPx)
         val scale = targetWidth.toFloat() / surfaceView.width.toFloat()
         val targetHeight = (surfaceView.height * scale).roundToInt().coerceAtLeast(1)
         val bitmap = try {
@@ -666,87 +764,6 @@ class BrowserController(
         }
     }
 
-    fun captureBottomBackdropStrip(stripHeightPx: Int, onCaptured: (Bitmap?) -> Unit) {
-        if (isDestroyed || _state.value.isHomeScreen || isBackdropStripInFlight) {
-            onCaptured(null)
-            return
-        }
-        val view = wpeView ?: run {
-            onCaptured(null)
-            return
-        }
-        if (!view.isAttachedToWindow || view.windowVisibility != View.VISIBLE) {
-            onCaptured(null)
-            return
-        }
-        val surfaceView = findSurfaceView(view) ?: run {
-            onCaptured(null)
-            return
-        }
-        if (!surfaceView.isAttachedToWindow || surfaceView.windowVisibility != View.VISIBLE) {
-            onCaptured(null)
-            return
-        }
-        val surface = surfaceView.holder?.surface
-        if (surface == null || !surface.isValid || surfaceView.width <= 0 || surfaceView.height <= 0) {
-            onCaptured(null)
-            return
-        }
-
-        val clampedStrip = stripHeightPx.coerceIn(16, surfaceView.height)
-        val srcRect = Rect(
-            0,
-            (surfaceView.height - clampedStrip).coerceAtLeast(0),
-            surfaceView.width,
-            surfaceView.height,
-        )
-        val destWidth = surfaceView.width.coerceAtMost(240).coerceAtLeast(1)
-        val destHeight = ((destWidth.toFloat() / surfaceView.width.toFloat()) * clampedStrip)
-            .roundToInt()
-            .coerceIn(16, 96)
-
-        val bitmap = try {
-            Bitmap.createBitmap(destWidth, destHeight, Bitmap.Config.ARGB_8888)
-        } catch (_: Throwable) {
-            onCaptured(null)
-            return
-        }
-
-        val copyGen = navGeneration
-        isBackdropStripInFlight = true
-        try {
-            PixelCopy.request(
-                surfaceView,
-                srcRect,
-                bitmap,
-                { copyResult ->
-                    isBackdropStripInFlight = false
-                    val validCopy = copyResult == PixelCopy.SUCCESS &&
-                        !isDestroyed &&
-                        copyGen == navGeneration &&
-                        wpeView === view &&
-                        surfaceView.isAttachedToWindow &&
-                        !bitmap.isRecycled
-                    if (validCopy) {
-                        onCaptured(bitmap)
-                    } else {
-                        if (!bitmap.isRecycled) {
-                            bitmap.recycle()
-                        }
-                        onCaptured(null)
-                    }
-                },
-                mainHandler,
-            )
-        } catch (_: Throwable) {
-            isBackdropStripInFlight = false
-            if (!bitmap.isRecycled) {
-                bitmap.recycle()
-            }
-            onCaptured(null)
-        }
-    }
-
     fun destroy() {
         if (isDestroyed) return
         isDestroyed = true
@@ -754,7 +771,9 @@ class BrowserController(
         isPollScheduled = false
         mainHandler.removeCallbacksAndMessages(null)
         onPageVisualReady = null
-        onBackdropSampleRequested = null
+        onPageVisited = null
+        onDownloadRequested = null
+        onContextMenuRequested = null
         onShieldBlockedDelta = null
         onTrackersStrippedDelta = null
         onPopupsBlockedDelta = null
@@ -765,7 +784,6 @@ class BrowserController(
         onVideoStateChanged = null
         (wpeView as? AsmoWebView)?.let {
             it.onScrollDirectionChanged = null
-            it.onBackdropSampleTick = null
             it.onScrollIdle = null
         }
         runCatching { wpeView?.destroy() }
@@ -801,8 +819,9 @@ class BrowserController(
         safeEvalJs(
             view,
             WebPageJsScripts.buildWebsiteDarkModeCall(
-                enabled = runtimePolicy.darkModeForWebsites,
+                forceDarkEnabled = runtimePolicy.darkModeForWebsites,
                 respectSiteDarkTheme = runtimePolicy.useWebsiteDarkTheme,
+                intensityPercent = runtimePolicy.webDarkIntensityPercent,
                 brightnessPercent = runtimePolicy.webDarkBrightnessPercent,
             ),
         )
@@ -868,6 +887,31 @@ class BrowserController(
                 if (_videoState.value != parsed) {
                     _videoState.value = parsed
                     onVideoStateChanged?.invoke(parsed)
+                }
+            }
+        }
+        safeEvalJs(view, WebPageJsScripts.READ_LONG_PRESS_CONTEXT_CALL) { raw ->
+            val clean = raw?.trim()?.let { str ->
+                if (str.startsWith("\"") && str.endsWith("\"")) {
+                    runCatching { JSONObject("{\"v\":$str}").getString("v") }.getOrNull()
+                } else {
+                    str
+                }
+            } ?: return@safeEvalJs
+            if (!clean.startsWith("{")) return@safeEvalJs
+            runCatching {
+                val obj = JSONObject(clean)
+                val linkUrl = obj.optString("linkUrl", "").trim().ifBlank { null }
+                val imageUrl = obj.optString("imageUrl", "").trim().ifBlank { null }
+                val text = obj.optString("linkText", "").trim().ifBlank { obj.optString("text", "").trim() }
+                if (linkUrl != null || imageUrl != null) {
+                    onContextMenuRequested?.invoke(
+                        PendingWebContextMenu(
+                            linkUrl = linkUrl,
+                            imageUrl = imageUrl,
+                            text = text,
+                        ),
+                    )
                 }
             }
         }

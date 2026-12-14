@@ -57,11 +57,16 @@ import com.asmo.browser.ui.theme.rememberLucentHapticTrigger
 fun MoreActionsMenu(
     visible: Boolean,
     activeTab: BrowserTab?,
+    isBookmarked: Boolean,
     totalSpaceTabs: Int,
     shieldState: ShieldState,
     onDismiss: () -> Unit,
+    onToggleBookmark: () -> Unit,
     onToggleSiteShield: () -> Unit,
     onOpenBookmarks: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenDownloads: () -> Unit,
+    onOpenFindInPage: () -> Unit,
     onOpenAllTabs: () -> Unit,
     onNewTab: () -> Unit,
     onToggleDesktopMode: () -> Unit,
@@ -75,15 +80,15 @@ fun MoreActionsMenu(
     val isPrivateMode = LocalLucentPrivateMode.current
     val visualConfig = LocalLucentVisualConfig.current
     val activeAccent = palette.activeAccent(isPrivateMode)
+    val onActiveAccent = palette.onActiveAccent(isPrivateMode)
     val haptics = rememberLucentHapticTrigger()
-    val canShare = activeTab != null && !activeTab.isHomeScreen && activeTab.url.isNotBlank()
+    val isWebPage = activeTab != null && !activeTab.isHomeScreen && activeTab.url.isNotBlank()
     val currentScale = activeTab?.pageScalePercent ?: AppConfig.DEFAULT_PAGE_SCALE_PERCENT
     val activeHost = activeTab?.takeIf { !it.isHomeScreen && it.url.isNotBlank() }?.let {
         UrlResolver.extractRawHost(it.url)?.removePrefix("www.") ?: it.displayDomain
     }
     val isSitePaused = activeHost != null && shieldState.isDomainPaused(activeHost)
     val isSiteShieldSwitchChecked = shieldState.enabled && !isSitePaused
-    val isSiteShieldInteractive = shieldState.enabled && activeHost != null
 
     AnimatedVisibility(
         visible = visible,
@@ -212,7 +217,7 @@ fun MoreActionsMenu(
                                             onDismiss()
                                         },
                                         colors = SwitchDefaults.colors(
-                                            checkedThumbColor = Color.White,
+                                            checkedThumbColor = onActiveAccent,
                                             checkedTrackColor = activeAccent,
                                             uncheckedThumbColor = palette.secondaryText,
                                             uncheckedTrackColor = palette.subtleControlFill,
@@ -221,31 +226,71 @@ fun MoreActionsMenu(
                                 }
                             }
 
-                            // Page header
+                            // Page header + Prominent Bookmark toggle pill
                             if (activeTab != null) {
-                                Column(
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 4.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Text(
-                                        text = if (activeTab.isHomeScreen) "Asmo Home" else activeTab.title.ifBlank { activeTab.displayDomain },
-                                        fontFamily = GeistFontFamily,
-                                        color = palette.primaryText,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = activeTab.displayDomain,
-                                        fontFamily = GeistFontFamily,
-                                        color = palette.secondaryText,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = if (activeTab.isHomeScreen) "Asmo Home" else activeTab.title.ifBlank { activeTab.displayDomain },
+                                            fontFamily = GeistFontFamily,
+                                            color = palette.primaryText,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = activeTab.displayDomain,
+                                            fontFamily = GeistFontFamily,
+                                            color = palette.secondaryText,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (isWebPage) {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (isBookmarked) {
+                                                        Color(0xFFF59E0B).copy(alpha = 0.16f)
+                                                    } else {
+                                                        palette.subtleControlFill
+                                                    },
+                                                )
+                                                .clickable {
+                                                    haptics(HapticFeedbackType.TextHandleMove)
+                                                    onToggleBookmark()
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isBookmarked) AsmoIcons.StarFilled else AsmoIcons.StarOutline,
+                                                contentDescription = if (isBookmarked) "Bookmarked" else "Bookmark Page",
+                                                tint = if (isBookmarked) Color(0xFFF59E0B) else palette.primaryText,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                            Text(
+                                                text = if (isBookmarked) "Saved" else "Bookmark",
+                                                fontFamily = GeistFontFamily,
+                                                color = if (isBookmarked) Color(0xFFF59E0B) else palette.primaryText,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
+                                    }
                                 }
                                 Box(
                                     modifier = Modifier
@@ -255,7 +300,7 @@ fun MoreActionsMenu(
                                 )
                             }
 
-                            // 2x2 Quick Action Tiles: Bookmarks, All Tabs, New Tab, Share Page
+                            // 2x3 Quick Action Tiles: Bookmarks, History, Downloads / Find, New Tab, Share
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -271,12 +316,20 @@ fun MoreActionsMenu(
                                         modifier = Modifier.weight(1f),
                                     )
                                     QuickMenuTile(
-                                        icon = AsmoIcons.Tabs,
-                                        label = "All Tabs",
-                                        badge = totalSpaceTabs.toString(),
+                                        icon = AsmoIcons.History,
+                                        label = "History",
                                         onClick = {
                                             onDismiss()
-                                            onOpenAllTabs()
+                                            onOpenHistory()
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    QuickMenuTile(
+                                        icon = AsmoIcons.Download,
+                                        label = "Downloads",
+                                        onClick = {
+                                            onDismiss()
+                                            onOpenDownloads()
                                         },
                                         modifier = Modifier.weight(1f),
                                     )
@@ -285,6 +338,16 @@ fun MoreActionsMenu(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
+                                    QuickMenuTile(
+                                        icon = AsmoIcons.FindInPage,
+                                        label = "Find in Page",
+                                        enabled = isWebPage,
+                                        onClick = {
+                                            onDismiss()
+                                            onOpenFindInPage()
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
                                     QuickMenuTile(
                                         icon = AsmoIcons.Plus,
                                         label = "New Tab",
@@ -296,8 +359,8 @@ fun MoreActionsMenu(
                                     )
                                     QuickMenuTile(
                                         icon = AsmoIcons.Share,
-                                        label = "Share Page",
-                                        enabled = canShare,
+                                        label = "Share",
+                                        enabled = isWebPage,
                                         onClick = {
                                             onDismiss()
                                             onSharePage()
@@ -307,13 +370,63 @@ fun MoreActionsMenu(
                                 }
                             }
 
-                            // Grouped Page Settings + Desktop Site + Page Scale + Settings
+                            // Grouped Page Settings + All Tabs + Desktop Site + Page Scale + Settings
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(22.dp))
                                     .background(palette.subtleControlFill),
                             ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onDismiss()
+                                            onOpenAllTabs()
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = AsmoIcons.Tabs,
+                                        contentDescription = null,
+                                        tint = palette.primaryText,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Spacer(modifier = Modifier.size(12.dp))
+                                    Text(
+                                        text = "All Tabs",
+                                        fontFamily = GeistFontFamily,
+                                        color = palette.primaryText,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(activeAccent)
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            text = totalSpaceTabs.toString(),
+                                            style = TextStyle(
+                                                fontFamily = GeistFontFamily,
+                                                fontFeatureSettings = "tnum",
+                                                color = onActiveAccent,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 46.dp)
+                                        .height(0.75.dp)
+                                        .background(palette.hairlineDivider),
+                                )
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -346,7 +459,7 @@ fun MoreActionsMenu(
                                             onToggleDesktopMode()
                                         },
                                         colors = SwitchDefaults.colors(
-                                            checkedThumbColor = Color.White,
+                                            checkedThumbColor = onActiveAccent,
                                             checkedTrackColor = activeAccent,
                                             uncheckedThumbColor = palette.secondaryText,
                                             uncheckedTrackColor = palette.subtleControlFill,
@@ -451,7 +564,7 @@ private fun QuickMenuTile(
                     Text(
                         text = badge,
                         fontFamily = GeistFontFamily,
-                        color = Color.White,
+                        color = palette.onActiveAccent(isPrivateMode),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                     )

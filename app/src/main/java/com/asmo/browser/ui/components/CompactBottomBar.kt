@@ -18,11 +18,15 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,6 +43,7 @@ import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -59,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -128,9 +134,8 @@ fun CompactBottomBar(
     tabs: List<BrowserTab>,
     activeTab: BrowserTab?,
     tabIndex: Int,
+    tabCount: Int,
     isPrivateMode: Boolean,
-    isBookmarked: Boolean,
-    activeProfileAccentTint: Long = 0xFF0A84FFL,
     mode: BottomBarMode,
     gestureBridge: BottomGestureBridge,
     onExpandFromCollapsed: () -> Unit,
@@ -140,7 +145,7 @@ fun CompactBottomBar(
     onBack: () -> Unit,
     onForward: () -> Unit,
     onReloadOrStop: () -> Unit,
-    onToggleBookmark: () -> Unit,
+    onQuickNewTab: () -> Unit,
     onSwitchAdjacentTab: (Int) -> Boolean,
     onPrepareOverviewPreview: () -> Unit,
     onOpenTabOverview: () -> Unit,
@@ -186,9 +191,8 @@ fun CompactBottomBar(
                     tabs = tabs,
                     activeTab = activeTab,
                     tabIndex = tabIndex,
+                    tabCount = tabCount,
                     isPrivateMode = isPrivateMode,
-                    isBookmarked = isBookmarked,
-                    activeProfileAccentTint = activeProfileAccentTint,
                     isCollapsed = mode == BottomBarMode.COLLAPSED_PILL,
                     gestureBridge = gestureBridge,
                     onExpandFromCollapsed = onExpandFromCollapsed,
@@ -196,7 +200,7 @@ fun CompactBottomBar(
                     onBack = onBack,
                     onForward = onForward,
                     onReloadOrStop = onReloadOrStop,
-                    onToggleBookmark = onToggleBookmark,
+                    onQuickNewTab = onQuickNewTab,
                     onSwitchAdjacentTab = onSwitchAdjacentTab,
                     onPrepareOverviewPreview = onPrepareOverviewPreview,
                     onOpenTabOverview = onOpenTabOverview,
@@ -207,14 +211,14 @@ fun CompactBottomBar(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun UnifiedMergedBottomCapsule(
     tabs: List<BrowserTab>,
     activeTab: BrowserTab?,
     tabIndex: Int,
+    tabCount: Int,
     isPrivateMode: Boolean,
-    isBookmarked: Boolean,
-    activeProfileAccentTint: Long,
     isCollapsed: Boolean,
     gestureBridge: BottomGestureBridge,
     onExpandFromCollapsed: () -> Unit,
@@ -222,14 +226,13 @@ private fun UnifiedMergedBottomCapsule(
     onBack: () -> Unit,
     onForward: () -> Unit,
     onReloadOrStop: () -> Unit,
-    onToggleBookmark: () -> Unit,
+    onQuickNewTab: () -> Unit,
     onSwitchAdjacentTab: (Int) -> Boolean,
     onPrepareOverviewPreview: () -> Unit,
     onOpenTabOverview: () -> Unit,
     onOpenMoreMenu: () -> Unit,
 ) {
     val palette = LocalLucentPalette.current
-    val visualConfig = LocalLucentVisualConfig.current
     val haptics = rememberLucentHapticTrigger()
     val density = LocalDensity.current
     val viewConfig = LocalViewConfiguration.current
@@ -254,25 +257,16 @@ private fun UnifiedMergedBottomCapsule(
     val clampedLiftYAnim = remember { Animatable(0f) }
     val holdScaleAnim = remember { Animatable(1f) }
     val holdGlowAnim = remember { Animatable(0f) }
-    val starPopScale = remember { Animatable(1f) }
 
     var pressedBack by remember { mutableStateOf(false) }
     var pressedForward by remember { mutableStateOf(false) }
     var pressedReload by remember { mutableStateOf(false) }
-    var pressedStar by remember { mutableStateOf(false) }
+    var pressedTabCounter by remember { mutableStateOf(false) }
     var pressedMore by remember { mutableStateOf(false) }
-    val anyChildPressed = pressedBack || pressedForward || pressedReload || pressedStar || pressedMore
+    val anyChildPressed = pressedBack || pressedForward || pressedReload || pressedTabCounter || pressedMore
 
     var isDragging by remember { mutableStateOf(false) }
     var isHoldActivated by remember { mutableStateOf(false) }
-
-    LaunchedEffect(isBookmarked) {
-        if (activeTab?.isHomeScreen == false) {
-            starPopScale.snapTo(0.84f)
-            starPopScale.animateTo(1.22f, LucentMotion.bubblySpring())
-            starPopScale.animateTo(1f, LucentMotion.bubblySpring())
-        }
-    }
 
     val isHome = activeTab?.isHomeScreen != false
     val url = activeTab?.url.orEmpty()
@@ -314,13 +308,7 @@ private fun UnifiedMergedBottomCapsule(
         label = "mergedProgress",
     )
 
-    val starTint = if (isBookmarked && !isHome) {
-        Color(0xFFF59E0B)
-    } else if (isHome) {
-        palette.primaryText.copy(alpha = 0.28f)
-    } else {
-        palette.primaryText
-    }
+    val tabBadgeColor = if (isPrivateMode) palette.privateAccent else palette.primaryText
 
     BoxWithConstraints(
         modifier = Modifier.fillMaxWidth(),
@@ -632,11 +620,12 @@ private fun UnifiedMergedBottomCapsule(
                                 }
                             }
 
-                            // Center Domain Text (interpolates with incoming tab domain during 1:1 swipe!)
+                            // Center Domain Text (interpolates cleanly inside clipped slot!)
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
+                                    .clipToBounds()
                                     .clip(CircleShape)
                                     .clickable(
                                         enabled = !isDragging && !isHoldActivated,
@@ -732,7 +721,7 @@ private fun UnifiedMergedBottomCapsule(
                         }
                     }
 
-                    // 3 & 4. Divider + Bookmark Star (☆/★) + More (•••)
+                    // 3 & 4. Divider + [N] Tab Counter + More (•••)
                     if (showAccessories && currentRightGroupWidth > 2.dp) {
                         Row(
                             modifier = Modifier
@@ -752,30 +741,66 @@ private fun UnifiedMergedBottomCapsule(
                                         .height(22.dp)
                                         .background(palette.hairlineDivider),
                                 )
-                                LucentPressTarget(
-                                    enabled = !isHome && !isDragging,
-                                    onClick = {
-                                        haptics(HapticFeedbackType.TextHandleMove)
-                                        onToggleBookmark()
-                                    },
-                                    onPressedChange = { pressedStar = it },
-                                    modifier = Modifier.size(width = 35.dp, height = 44.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = if (isBookmarked && !isHome) {
-                                            AsmoIcons.StarFilled
-                                        } else {
-                                            AsmoIcons.StarOutline
-                                        },
-                                        contentDescription = if (isBookmarked) "Remove bookmark" else "Bookmark page",
-                                        tint = starTint,
-                                        modifier = Modifier
-                                            .size(20.dp)
-                                            .graphicsLayer {
-                                                scaleX = starPopScale.value
-                                                scaleY = starPopScale.value
+                                val tabCounterInteraction = remember { MutableInteractionSource() }
+                                val tabCounterPressed by tabCounterInteraction.collectIsPressedAsState()
+                                LaunchedEffect(tabCounterPressed) {
+                                    pressedTabCounter = tabCounterPressed
+                                }
+                                val tabCounterScale by animateFloatAsState(
+                                    targetValue = if (tabCounterPressed && !isDragging) 0.90f else 1f,
+                                    animationSpec = LucentMotion.bubblySpring(),
+                                    label = "tabCounterScale",
+                                )
+                                val countLabel = when {
+                                    tabCount <= 0 -> "0"
+                                    tabCount > 99 -> "99+"
+                                    else -> tabCount.toString()
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 35.dp, height = 44.dp)
+                                        .graphicsLayer {
+                                            scaleX = tabCounterScale
+                                            scaleY = tabCounterScale
+                                        }
+                                        .clip(CircleShape)
+                                        .combinedClickable(
+                                            enabled = !isDragging,
+                                            interactionSource = tabCounterInteraction,
+                                            indication = null,
+                                            onClick = {
+                                                haptics(HapticFeedbackType.TextHandleMove)
+                                                onOpenTabOverview()
                                             },
-                                    )
+                                            onLongClick = {
+                                                haptics(HapticFeedbackType.LongPress)
+                                                onQuickNewTab()
+                                            },
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .border(
+                                                width = 1.9.dp,
+                                                color = tabBadgeColor,
+                                                shape = RoundedCornerShape(6.dp),
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = countLabel,
+                                            style = TextStyle(
+                                                fontFamily = GeistFontFamily,
+                                                fontFeatureSettings = "tnum",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = if (countLabel.length >= 3) 9.sp else 11.sp,
+                                                color = tabBadgeColor,
+                                            ),
+                                            maxLines = 1,
+                                        )
+                                    }
                                 }
                                 LucentPressTarget(
                                     enabled = !isDragging,
@@ -797,11 +822,7 @@ private fun UnifiedMergedBottomCapsule(
 
                 // Luminous Lucent shimmer loading bar along bottom curve of URL capsule
                 if (isLoading && animatedProgress > 0f && !isCollapsed) {
-                    val accentColor = when {
-                        isPrivateMode -> palette.privateAccent
-                        visualConfig.colorfulTabAccents -> Color(activeProfileAccentTint)
-                        else -> palette.accent
-                    }
+                    val accentColor = if (isPrivateMode) palette.privateAccent else palette.accent
                     val shimmerTransition = rememberInfiniteTransition(label = "urlBarShimmer")
                     val shimmerOffset by shimmerTransition.animateFloat(
                         initialValue = -0.35f,

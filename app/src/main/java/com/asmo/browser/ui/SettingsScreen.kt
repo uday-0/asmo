@@ -58,6 +58,7 @@ import com.asmo.browser.config.AppConfig
 import com.asmo.browser.engine.AppThemeMode
 import com.asmo.browser.engine.BottomBarViewportMode
 import com.asmo.browser.engine.BrowserPreferencesState
+import com.asmo.browser.engine.ClearDataSummary
 import com.asmo.browser.engine.FluidMotionStyle
 import com.asmo.browser.engine.HomeGradientPreset
 import com.asmo.browser.engine.LucentGlassIntensity
@@ -74,7 +75,9 @@ import com.asmo.browser.ui.theme.LucentCapsule
 import com.asmo.browser.ui.theme.LucentCircleButton
 import com.asmo.browser.ui.theme.LucentDialogSurface
 import com.asmo.browser.ui.theme.LucentMotion
+import com.asmo.browser.ui.theme.LucentSettingsCardSurface
 import com.asmo.browser.ui.theme.rememberLucentHapticTrigger
+import java.util.Locale
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -83,14 +86,16 @@ fun SettingsScreen(
     preferences: BrowserPreferencesState,
     shieldState: ShieldState,
     profileCount: Int,
+    historyCount: Int,
+    downloadsCount: Int,
     onSelectSearchEngine: (SearchEngine) -> Unit,
     onSelectAppThemeMode: (AppThemeMode) -> Unit,
     onToggleDarkModeForWebsites: (Boolean) -> Unit,
     onToggleUseWebsiteDarkTheme: (Boolean) -> Unit,
+    onChangeWebDarkIntensity: (Int) -> Unit,
     onChangeWebDarkBrightness: (Int) -> Unit,
     onSelectHomeGradientPreset: (HomeGradientPreset) -> Unit,
     onSelectGlassIntensity: (LucentGlassIntensity) -> Unit,
-    onToggleColorfulTabAccents: (Boolean) -> Unit,
     onSelectMotionStyle: (FluidMotionStyle) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onToggleVideoAssistant: (Boolean) -> Unit,
@@ -103,9 +108,12 @@ fun SettingsScreen(
     onChangeDesktopDefaultScale: (Int) -> Unit,
     onToggleBlockPopups: (Boolean) -> Unit,
     onToggleEnableJavaScript: (Boolean) -> Unit,
-    onClearBrowsingData: (closeOpenTabs: Boolean) -> Unit,
+    onInspectClearData: () -> ClearDataSummary,
+    onClearSelectedBrowsingData: (clearHistory: Boolean, clearCookies: Boolean, clearCache: Boolean, closeOpenNormalTabs: Boolean) -> Unit,
     onOpenManageProfiles: () -> Unit,
     onOpenBookmarks: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenDownloads: () -> Unit,
     onCheckForUpdates: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -123,7 +131,11 @@ fun SettingsScreen(
     var showPausedSitesDialog by remember { mutableStateOf(false) }
     var showClearDataDialog by remember { mutableStateOf(false) }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(palette.settingsBackdrop),
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -295,19 +307,6 @@ fun SettingsScreen(
 
                         SettingsDivider()
 
-                        SettingsSwitchRow(
-                            title = "Colorful Tab Accents",
-                            subtitle = "Tint active tab highlight and loading shimmer with your profile color",
-                            checked = preferences.colorfulTabAccents,
-                            activeAccent = activeAccent,
-                            onCheckedChange = {
-                                haptics(HapticFeedbackType.TextHandleMove)
-                                onToggleColorfulTabAccents(it)
-                            },
-                        )
-
-                        SettingsDivider()
-
                         SettingsSegmentLabel("Fluid Motion Style")
                         SettingsSegmentedPill(
                             options = FluidMotionStyle.entries.map {
@@ -393,8 +392,21 @@ fun SettingsScreen(
                         SettingsDivider()
 
                         SettingsSwitchRow(
-                            title = "Dark Mode for Websites",
-                            subtitle = "Darkens light pages while preserving images and video",
+                            title = "Use Website Dark Theme",
+                            subtitle = "Let sites with native dark themes render natively",
+                            checked = preferences.useWebsiteDarkTheme,
+                            activeAccent = activeAccent,
+                            onCheckedChange = {
+                                haptics(HapticFeedbackType.TextHandleMove)
+                                onToggleUseWebsiteDarkTheme(it)
+                            },
+                        )
+
+                        SettingsDivider()
+
+                        SettingsSwitchRow(
+                            title = "Force Dark Mode for Websites",
+                            subtitle = "Semantically darken light pages with true natural media colors (zero negatives)",
                             checked = preferences.darkModeForWebsites,
                             activeAccent = activeAccent,
                             onCheckedChange = {
@@ -407,16 +419,64 @@ fun SettingsScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SettingsDivider()
 
-                                SettingsSwitchRow(
-                                    title = "Use Website Dark Theme",
-                                    subtitle = "Respect sites with native dark themes first",
-                                    checked = preferences.useWebsiteDarkTheme,
-                                    activeAccent = activeAccent,
-                                    onCheckedChange = {
-                                        haptics(HapticFeedbackType.TextHandleMove)
-                                        onToggleUseWebsiteDarkTheme(it)
-                                    },
-                                )
+                                val intensityLabel = when {
+                                    preferences.webDarkIntensityPercent <= 35 -> "Soft Dark"
+                                    preferences.webDarkIntensityPercent <= 80 -> "Deep Dark"
+                                    else -> "AMOLED Black"
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Dark Mode Intensity",
+                                                fontFamily = GeistFontFamily,
+                                                fontWeight = FontWeight.Medium,
+                                                fontSize = 14.5.sp,
+                                                color = palette.primaryText,
+                                            )
+                                            Text(
+                                                text = "$intensityLabel palette",
+                                                fontFamily = GeistFontFamily,
+                                                fontSize = 11.5.sp,
+                                                color = palette.secondaryText,
+                                            )
+                                        }
+                                        Text(
+                                            text = "${preferences.webDarkIntensityPercent}%",
+                                            style = TextStyle(
+                                                fontFamily = GeistFontFamily,
+                                                fontFeatureSettings = "tnum",
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 14.sp,
+                                                color = activeAccent,
+                                            ),
+                                        )
+                                    }
+                                    Slider(
+                                        value = preferences.webDarkIntensityPercent.toFloat(),
+                                        onValueChange = { raw ->
+                                            val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(
+                                                AppConfig.MIN_DARK_INTENSITY_PERCENT,
+                                                AppConfig.MAX_DARK_INTENSITY_PERCENT,
+                                            )
+                                            onChangeWebDarkIntensity(snapped)
+                                        },
+                                        valueRange = AppConfig.MIN_DARK_INTENSITY_PERCENT.toFloat()..
+                                            AppConfig.MAX_DARK_INTENSITY_PERCENT.toFloat(),
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = activeAccent,
+                                            activeTrackColor = activeAccent,
+                                            inactiveTrackColor = palette.subtleControlFill,
+                                        ),
+                                    )
+                                }
 
                                 SettingsDivider()
 
@@ -430,7 +490,7 @@ fun SettingsScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            text = "Webpage Brightness in Dark Mode",
+                                            text = "Webpage & Image Brightness",
                                             fontFamily = GeistFontFamily,
                                             fontWeight = FontWeight.Medium,
                                             fontSize = 14.5.sp,
@@ -669,6 +729,20 @@ fun SettingsScreen(
                             trailing = "${preferences.bookmarks.size}",
                             onClick = onOpenBookmarks,
                         )
+                        SettingsDivider()
+                        SettingsNavRow(
+                            icon = AsmoIcons.History,
+                            label = "Browsing History",
+                            trailing = "$historyCount",
+                            onClick = onOpenHistory,
+                        )
+                        SettingsDivider()
+                        SettingsNavRow(
+                            icon = AsmoIcons.Download,
+                            label = "Downloads",
+                            trailing = "$downloadsCount",
+                            onClick = onOpenDownloads,
+                        )
                     }
                 }
 
@@ -722,11 +796,17 @@ fun SettingsScreen(
             enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)),
             exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)),
         ) {
+            val summary = remember(showClearDataDialog) { onInspectClearData() }
             ClearBrowsingDataDialog(
+                summary = summary,
                 activeAccent = activeAccent,
-                onConfirm = { closeTabs ->
+                onViewHistory = {
                     showClearDataDialog = false
-                    onClearBrowsingData(closeTabs)
+                    onOpenHistory()
+                },
+                onConfirm = { clearHist, clearCookies, clearCache, closeTabs ->
+                    showClearDataDialog = false
+                    onClearSelectedBrowsingData(clearHist, clearCookies, clearCache, closeTabs)
                 },
                 onDismiss = { showClearDataDialog = false },
             )
@@ -807,7 +887,7 @@ private fun SettingsGroupCard(
             color = palette.secondaryText,
             modifier = Modifier.padding(start = 10.dp),
         )
-        LucentDialogSurface {
+        LucentSettingsCardSurface {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -905,7 +985,7 @@ private fun SettingsSwitchRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
+                checkedThumbColor = if (activeAccent == palette.privateAccent) Color.White else palette.onAccent,
                 checkedTrackColor = activeAccent,
                 uncheckedThumbColor = palette.secondaryText,
                 uncheckedTrackColor = palette.subtleControlFill,
@@ -1142,12 +1222,27 @@ private fun PausedShieldSitesDialog(
 
 @Composable
 private fun ClearBrowsingDataDialog(
+    summary: ClearDataSummary,
     activeAccent: Color,
-    onConfirm: (closeOpenTabs: Boolean) -> Unit,
+    onViewHistory: () -> Unit,
+    onConfirm: (clearHistory: Boolean, clearCookies: Boolean, clearCache: Boolean, closeOpenNormalTabs: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val palette = LocalLucentPalette.current
-    var closeTabsToo by remember { mutableStateOf(false) }
+    var clearHistory by remember { mutableStateOf(true) }
+    var clearCookies by remember { mutableStateOf(true) }
+    var clearCache by remember { mutableStateOf(true) }
+    var closeNormalTabs by remember { mutableStateOf(false) }
+
+    val formattedCache = remember(summary.cacheBytes) {
+        when {
+            summary.cacheBytes >= 1024L * 1024L ->
+                String.format(Locale.US, "%.1f MB", summary.cacheBytes / (1024f * 1024f))
+            summary.cacheBytes >= 1024L ->
+                String.format(Locale.US, "%.1f KB", summary.cacheBytes / 1024f)
+            else -> "${summary.cacheBytes} B"
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -1163,7 +1258,7 @@ private fun ClearBrowsingDataDialog(
     ) {
         LucentDialogSurface(
             modifier = Modifier
-                .widthIn(max = 380.dp)
+                .widthIn(max = 390.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -1174,7 +1269,7 @@ private fun ClearBrowsingDataDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
                     text = "Clear Browsing Data",
@@ -1184,18 +1279,44 @@ private fun ClearBrowsingDataDialog(
                     color = palette.primaryText,
                 )
                 Text(
-                    text = "Clears cookies and site session data across WPE WebKit. Bookmarks and profiles remain saved.",
+                    text = "Inspect and select exactly which locally stored items to remove.",
                     fontFamily = GeistFontFamily,
-                    fontSize = 13.5.sp,
+                    fontSize = 13.sp,
                     color = palette.secondaryText,
                 )
-                SettingsSwitchRow(
-                    title = "Close Open Tabs",
-                    subtitle = "Also reset all open tabs in the active space",
-                    checked = closeTabsToo,
+
+                ClearDataInspectRow(
+                    title = "Browsing History",
+                    subtitle = "${summary.historyCount} ${if (summary.historyCount == 1) "entry" else "entries"} recorded",
+                    checked = clearHistory,
                     activeAccent = activeAccent,
-                    onCheckedChange = { closeTabsToo = it },
+                    onCheckedChange = { clearHistory = it },
+                    trailingActionLabel = "View",
+                    onTrailingAction = onViewHistory,
                 )
+                ClearDataInspectRow(
+                    title = "Cookies & Site Storage",
+                    subtitle = summary.cookieStoreSummary,
+                    checked = clearCookies,
+                    activeAccent = activeAccent,
+                    onCheckedChange = { clearCookies = it },
+                )
+                ClearDataInspectRow(
+                    title = "Cached Pages & Thumbnails",
+                    subtitle = "$formattedCache temporary cache (excludes updates)",
+                    checked = clearCache,
+                    activeAccent = activeAccent,
+                    onCheckedChange = { clearCache = it },
+                )
+                ClearDataInspectRow(
+                    title = "Close Open Normal Tabs",
+                    subtitle = "${summary.openNormalTabsCount} open normal tabs across profiles (excludes Secret)",
+                    checked = closeNormalTabs,
+                    activeAccent = activeAccent,
+                    onCheckedChange = { closeNormalTabs = it },
+                )
+
+                val anythingSelected = clearHistory || clearCookies || clearCache || closeNormalTabs
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1217,22 +1338,112 @@ private fun ClearBrowsingDataDialog(
                         }
                     }
                     LucentCapsule(
-                        onClick = { onConfirm(closeTabsToo) },
+                        onClick = {
+                            if (anythingSelected) {
+                                onConfirm(clearHistory, clearCookies, clearCache, closeNormalTabs)
+                            }
+                        },
+                        enabled = anythingSelected,
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp),
                     ) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
-                                text = "Clear Data",
+                                text = "Clear Selected",
                                 fontFamily = GeistFontFamily,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp,
-                                color = palette.destructiveRed,
+                                color = if (anythingSelected) {
+                                    palette.destructiveRed
+                                } else {
+                                    palette.secondaryText.copy(alpha = 0.45f)
+                                },
                             )
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClearDataInspectRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    activeAccent: Color,
+    onCheckedChange: (Boolean) -> Unit,
+    trailingActionLabel: String? = null,
+    onTrailingAction: (() -> Unit)? = null,
+) {
+    val palette = LocalLucentPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(palette.subtleControlFill)
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(if (checked) activeAccent else Color.Transparent)
+                .border(
+                    width = 1.5.dp,
+                    color = if (checked) activeAccent else palette.secondaryText,
+                    shape = RoundedCornerShape(6.dp),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) {
+                Icon(
+                    imageVector = AsmoIcons.Check,
+                    contentDescription = null,
+                    tint = if (activeAccent == palette.privateAccent) Color.White else palette.onAccent,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(11.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontFamily = GeistFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+                color = palette.primaryText,
+            )
+            Text(
+                text = subtitle,
+                style = TextStyle(
+                    fontFamily = GeistFontFamily,
+                    fontFeatureSettings = "tnum",
+                    fontSize = 11.5.sp,
+                    color = palette.secondaryText,
+                ),
+            )
+        }
+        if (trailingActionLabel != null && onTrailingAction != null) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(palette.surfaceFill(isPrivate = false, elevated = true))
+                    .clickable(onClick = onTrailingAction)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                Text(
+                    text = trailingActionLabel,
+                    fontFamily = GeistFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp,
+                    color = palette.primaryText,
+                )
             }
         }
     }

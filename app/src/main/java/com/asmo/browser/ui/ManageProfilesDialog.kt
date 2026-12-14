@@ -422,7 +422,7 @@ fun ManageProfilesDialog(
                         Text(
                             text = "Done",
                             fontFamily = GeistFontFamily,
-                            color = Color.White,
+                            color = palette.onAccent,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 20.dp),

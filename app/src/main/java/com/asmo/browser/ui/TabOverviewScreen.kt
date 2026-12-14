@@ -215,10 +215,10 @@ fun TabOverviewScreen(
         }
     }
 
-    val ambientTint = when {
-        workspaceState.isPrivateMode -> palette.privateAccent
-        visualConfig.colorfulTabAccents -> Color(activeProfile.accentTint)
-        else -> palette.accent
+    val ambientTint = if (workspaceState.isPrivateMode) {
+        palette.privateAccent
+    } else {
+        palette.accent
     }
 
     val statusBarTopDp = with(density) {
@@ -729,14 +729,12 @@ private fun ProfileSelectorPill(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLucentPalette.current
-    val visualConfig = LocalLucentVisualConfig.current
-    val tint = Color(profile.accentTint)
 
     LucentCapsule(
         onClick = onClick,
         elevated = expanded,
-        borderColorOverride = if (expanded || visualConfig.colorfulTabAccents) {
-            tint.copy(alpha = if (expanded) 0.55f else 0.28f)
+        borderColorOverride = if (expanded) {
+            palette.accent.copy(alpha = 0.45f)
         } else {
             null
         },

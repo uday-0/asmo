@@ -4,6 +4,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.view.View
 import com.asmo.browser.config.AppConfig
+import com.asmo.browser.downloads.DownloadRecord
+import com.asmo.browser.downloads.DownloadsRepository
+import com.asmo.browser.history.HistoryEntry
+import com.asmo.browser.history.HistoryRepository
 import com.asmo.browser.shield.ShieldRuleRepository
 import com.asmo.browser.video.WebVideoState
 import java.io.File
@@ -17,6 +21,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.wpewebkit.wpeview.WPECallback
 import org.wpewebkit.wpeview.WPEContext
+
+data class ClearDataSummary(
+    val historyCount: Int,
+    val cookieStoreSummary: String,
+    val cacheBytes: Long,
+    val openNormalTabsCount: Int,
+)
 
 class BrowserTabManager(
     context: Context,
@@ -34,14 +45,17 @@ class BrowserTabManager(
     private val profileStore = ProfileStore(appContext)
     private val preferencesStore = BrowserPreferencesStore(appContext)
     private val shieldRepository = ShieldRuleRepository(appContext)
+    private val historyRepository = HistoryRepository(appContext)
+    private val downloadsRepository = DownloadsRepository(appContext)
+    private val sessionStore = SessionStore(appContext)
     private val sessions = mutableMapOf<String, TabSession>()
     private var sharedWpeContext: WPEContext? = null
 
     private val _workspaceState = MutableStateFlow(BrowserWorkspaceState())
     val workspaceState: StateFlow<BrowserWorkspaceState> = _workspaceState.asStateFlow()
 
-    private val _bottomBackdropBitmap = MutableStateFlow<Bitmap?>(null)
-    val bottomBackdropBitmap: StateFlow<Bitmap?> = _bottomBackdropBitmap.asStateFlow()
+    val historyEntries: StateFlow<List<HistoryEntry>> = historyRepository.entries
+    val downloadRecords: StateFlow<List<DownloadRecord>> = downloadsRepository.records
 
     private val _activeVideoState = MutableStateFlow(WebVideoState())
     val activeVideoState: StateFlow<WebVideoState> = _activeVideoState.asStateFlow()
@@ -52,22 +66,31 @@ class BrowserTabManager(
     private val _pendingExternalAppUri = MutableStateFlow<String?>(null)
     val pendingExternalAppUri: StateFlow<String?> = _pendingExternalAppUri.asStateFlow()
 
+    private val _pendingContextMenu = MutableStateFlow<PendingWebContextMenu?>(null)
+    val pendingContextMenu: StateFlow<PendingWebContextMenu?> = _pendingContextMenu.asStateFlow()
+
     private val _customVideoView = MutableStateFlow<Pair<View, () -> Unit>?>(null)
     val customVideoView: StateFlow<Pair<View, () -> Unit>?> = _customVideoView.asStateFlow()
 
     private val allowedHttpHosts = mutableSetOf<String>()
-    private var lastStripHeightPx: Int = 180
     private var footerLiftCssPx: Int = 82
     private var footerScrollPadCssPx: Int = 92
 
     init {
         val loadedProfiles = profileStore.loadProfiles()
-        val activeProfileId = profileStore.loadActiveProfileId(loadedProfiles)
+        val storedActiveProfileId = profileStore.loadActiveProfileId(loadedProfiles)
         val loadedPreferences = preferencesStore.loadState()
         val initialShieldState = shieldRepository.state.value
+        val validProfileIds = loadedProfiles.map { it.id }.toSet()
+        val restored = sessionStore.loadSession(validProfileIds)
+
+        val resolvedActiveProfileId = restored?.activeProfileId
+            ?.takeIf { it in validProfileIds }
+            ?: storedActiveProfileId
+
         _workspaceState.value = BrowserWorkspaceState(
             profiles = loadedProfiles,
-            activeProfileId = activeProfileId,
+            activeProfileId = resolvedActiveProfileId,
             isPrivateMode = false,
             profileTabs = emptyMap(),
             privateTabs = emptyList(),
@@ -77,22 +100,55 @@ class BrowserTabManager(
             preferences = loadedPreferences,
             shieldState = initialShieldState,
         )
-        val initialTab = buildTabRecord(
-            id = newTabId(),
-            url = "",
-            isPrivate = false,
-        )
-        createSession(
-            tab = initialTab,
-            profileId = activeProfileId,
-            isPrivate = false,
-        )
+
+        val restoredProfileTabs = linkedMapOf<String, List<BrowserTab>>()
+        val restoredActiveIds = linkedMapOf<String, String>()
+        restored?.profileTabs?.forEach { (profileId, savedList) ->
+            val converted = savedList.map { saved ->
+                val tab = buildTabRecord(
+                    id = saved.id,
+                    url = if (saved.isHomeScreen) "" else saved.url,
+                    isPrivate = false,
+                    titleOverride = if (saved.isHomeScreen) "Home" else saved.title,
+                    isDesktopMode = saved.isDesktopMode,
+                    pageScalePercent = saved.pageScalePercent,
+                )
+                createSession(tab = tab, profileId = profileId, isPrivate = false)
+                tab
+            }
+            if (converted.isNotEmpty()) {
+                restoredProfileTabs[profileId] = converted
+                val wantedActive = restored.activeNormalTabIds[profileId]
+                    ?.takeIf { targetId -> converted.any { it.id == targetId } }
+                    ?: converted.first().id
+                restoredActiveIds[profileId] = wantedActive
+            }
+        }
+
+        if (restoredProfileTabs[resolvedActiveProfileId].isNullOrEmpty()) {
+            val initialTab = buildTabRecord(
+                id = newTabId(),
+                url = "",
+                isPrivate = false,
+            )
+            createSession(
+                tab = initialTab,
+                profileId = resolvedActiveProfileId,
+                isPrivate = false,
+            )
+            restoredProfileTabs[resolvedActiveProfileId] = listOf(initialTab)
+            restoredActiveIds[resolvedActiveProfileId] = initialTab.id
+        }
+
         _workspaceState.update { state ->
             state.copy(
-                profileTabs = mapOf(activeProfileId to listOf(initialTab)),
-                activeNormalTabIds = mapOf(activeProfileId to initialTab.id),
+                activeProfileId = resolvedActiveProfileId,
+                profileTabs = restoredProfileTabs,
+                activeNormalTabIds = restoredActiveIds,
             )
         }
+        profileStore.saveActiveProfileId(resolvedActiveProfileId)
+        saveSessionNow()
         scope.launch {
             shieldRepository.state.collect { nextShield ->
                 _workspaceState.update { it.copy(shieldState = nextShield) }
@@ -243,6 +299,16 @@ class BrowserTabManager(
         broadcastRuntimePolicy(reapplyShield = false)
     }
 
+    fun setWebDarkIntensityPercent(percent: Int) {
+        val clamped = AppConfig.clampDarkIntensityPercent(percent)
+        if (_workspaceState.value.preferences.webDarkIntensityPercent == clamped) return
+        preferencesStore.saveWebDarkIntensityPercent(clamped)
+        _workspaceState.update { current ->
+            current.copy(preferences = current.preferences.copy(webDarkIntensityPercent = clamped))
+        }
+        broadcastRuntimePolicy(reapplyShield = false)
+    }
+
     fun setWebDarkBrightnessPercent(percent: Int) {
         val clamped = AppConfig.clampDarkBrightnessPercent(percent)
         if (_workspaceState.value.preferences.webDarkBrightnessPercent == clamped) return
@@ -309,27 +375,55 @@ class BrowserTabManager(
         broadcastRuntimePolicy(reapplyShield = true)
     }
 
-    fun clearBrowsingData(closeOpenTabs: Boolean = false) {
-        runCatching {
-            sharedWpeContext?.cookieManager?.removeAllCookies(WPECallback { _ -> })
+    fun inspectClearBrowsingData(): ClearDataSummary {
+        val state = _workspaceState.value
+        val openNormalTabs = state.profileTabs.values.sumOf { it.size }
+        val cacheBytes = computeCacheSizeBytesExcludingUpdates()
+        val cookieNote = "Shared WPE WebKit cookie & site storage"
+        return ClearDataSummary(
+            historyCount = historyRepository.entries.value.size,
+            cookieStoreSummary = cookieNote,
+            cacheBytes = cacheBytes,
+            openNormalTabsCount = openNormalTabs,
+        )
+    }
+
+    fun clearSelectedBrowsingData(
+        clearHistory: Boolean,
+        clearCookies: Boolean,
+        clearCache: Boolean,
+        closeOpenNormalTabs: Boolean,
+    ) {
+        if (clearHistory) {
+            historyRepository.clearAll()
         }
-        runCatching {
-            appContext.cacheDir.listFiles()?.forEach { file ->
-                if (file.name != "updates") {
-                    file.deleteRecursively()
-                }
+        if (clearCookies) {
+            runCatching {
+                sharedWpeContext?.cookieManager?.removeAllCookies(WPECallback { _ -> })
             }
         }
-        _bottomBackdropBitmap.value = null
-        if (closeOpenTabs) {
-            closeAllTabsInCurrentSpace()
-        } else {
+        if (clearCache) {
+            clearAppCacheExcludingUpdates()
+        }
+        if (closeOpenNormalTabs) {
+            closeAllNormalTabsAcrossProfiles()
+        } else if (clearCookies || clearCache) {
             sessions.values.forEach { session ->
                 if (!session.controller.state.value.isHomeScreen) {
                     session.controller.reload()
                 }
             }
         }
+        saveSessionNow()
+    }
+
+    fun clearBrowsingData(closeOpenTabs: Boolean = false) {
+        clearSelectedBrowsingData(
+            clearHistory = false,
+            clearCookies = true,
+            clearCache = true,
+            closeOpenNormalTabs = closeOpenTabs,
+        )
     }
 
     fun clearDataOnExitIfConfigured() {
@@ -338,18 +432,14 @@ class BrowserTabManager(
             runCatching {
                 sharedWpeContext?.cookieManager?.removeAllCookies(WPECallback { _ -> })
             }
-            runCatching {
-                appContext.cacheDir.listFiles()?.forEach { file ->
-                    if (file.name != "updates") {
-                        file.deleteRecursively()
-                    }
-                }
-            }
+            clearAppCacheExcludingUpdates()
+            historyRepository.clearAll()
         }
         if (prefs.autoClearSecretOnClose) {
             val secretIds = _workspaceState.value.privateTabs.map { it.id }
             secretIds.forEach { destroySession(it) }
         }
+        saveSessionNow()
     }
 
     // Visuals & Motion Preferences
@@ -363,12 +453,6 @@ class BrowserTabManager(
         if (_workspaceState.value.preferences.lucentGlassIntensity == intensity) return
         preferencesStore.saveLucentGlassIntensity(intensity)
         _workspaceState.update { it.copy(preferences = it.preferences.copy(lucentGlassIntensity = intensity)) }
-    }
-
-    fun setColorfulTabAccents(enabled: Boolean) {
-        if (_workspaceState.value.preferences.colorfulTabAccents == enabled) return
-        preferencesStore.saveColorfulTabAccents(enabled)
-        _workspaceState.update { it.copy(preferences = it.preferences.copy(colorfulTabAccents = enabled)) }
     }
 
     fun setFluidMotionStyle(style: FluidMotionStyle) {
@@ -399,6 +483,7 @@ class BrowserTabManager(
     }
 
     fun onAppBackgrounded() {
+        saveSessionNow()
         val state = _workspaceState.value
         if (state.preferences.lockSecretMode && state.preferences.autoLockSecretOnLeave) {
             _workspaceState.update { it.copy(isSecretLocked = true) }
@@ -452,6 +537,7 @@ class BrowserTabManager(
             )
         }
         syncActiveVideoState()
+        saveSessionNow()
     }
 
     // Security & Privacy Hub Controls
@@ -588,26 +674,74 @@ class BrowserTabManager(
         loadInput(bookmark.url)
     }
 
-    fun requestBottomBackdropSample(stripHeightPx: Int = lastStripHeightPx) {
-        lastStripHeightPx = stripHeightPx.coerceAtLeast(32)
-        val activeId = _workspaceState.value.activeTabId ?: run {
-            _bottomBackdropBitmap.value = null
-            return
-        }
-        val controller = sessions[activeId]?.controller
-        if (controller == null || controller.state.value.isHomeScreen) {
-            _bottomBackdropBitmap.value = null
-            return
-        }
-        controller.captureBottomBackdropStrip(lastStripHeightPx) { sampled ->
-            if (sampled != null && _workspaceState.value.activeTabId == activeId) {
-                _bottomBackdropBitmap.value = sampled
-            }
-        }
+    // Browsing History
+    fun openHistoryEntry(entry: HistoryEntry) {
+        loadInput(entry.url)
     }
 
-    fun clearBottomBackdropSample() {
-        _bottomBackdropBitmap.value = null
+    fun deleteHistoryEntry(entryId: String) {
+        historyRepository.deleteEntry(entryId)
+    }
+
+    fun clearAllHistory() {
+        historyRepository.clearAll()
+    }
+
+    // Downloads
+    fun enqueueDownload(url: String, suggestedFileName: String? = null): DownloadRecord? {
+        return downloadsRepository.enqueueDownload(url, suggestedFileName)
+    }
+
+    fun refreshDownloads() {
+        downloadsRepository.refreshStatuses()
+    }
+
+    fun openDownload(record: DownloadRecord): Boolean {
+        return downloadsRepository.openDownload(record)
+    }
+
+    fun deleteDownload(record: DownloadRecord) {
+        downloadsRepository.deleteDownload(record)
+    }
+
+    // Find in Page
+    fun findInPage(query: String, activeIndex: Int, onResult: (activeZeroIdx: Int, totalMatches: Int) -> Unit) {
+        activeController()?.findInPage(query, activeIndex, onResult) ?: onResult(0, 0)
+    }
+
+    fun clearFindInPage() {
+        activeController()?.clearFindInPage()
+    }
+
+    // Long-press Link / Image Context Menu
+    fun dismissContextMenu() {
+        _pendingContextMenu.value = null
+    }
+
+    fun openUrlInNewForegroundTab(url: String): String {
+        return createTab(
+            initialUrl = url,
+            isPrivate = _workspaceState.value.isPrivateMode,
+            switchToNew = true,
+        )
+    }
+
+    fun openUrlInBackgroundTab(url: String): String {
+        return createTab(
+            initialUrl = url,
+            isPrivate = _workspaceState.value.isPrivateMode,
+            switchToNew = false,
+        )
+    }
+
+    // Default Browser / External HTTP(S) Intent
+    fun openExternalIntentUrl(rawUrl: String): String {
+        val clean = rawUrl.trim()
+        return createTab(
+            initialUrl = clean,
+            isPrivate = false,
+            switchToNew = true,
+        )
     }
 
     fun captureActiveTabPreview(onComplete: (() -> Unit)? = null) {
@@ -658,6 +792,7 @@ class BrowserTabManager(
             }
         }
         syncActiveVideoState()
+        saveSessionNow()
     }
 
     fun switchAdjacentTab(delta: Int): Boolean {
@@ -722,6 +857,7 @@ class BrowserTabManager(
         if (switchToNew) {
             syncActiveVideoState()
         }
+        saveSessionNow()
         return newTab.id
     }
 
@@ -777,20 +913,21 @@ class BrowserTabManager(
                     activeNormalTabIds = current.activeNormalTabIds + (profileId to replacement.id),
                 )
             }
-        } else {
-            _workspaceState.update { current ->
-                val nextActive = if (current.activeNormalTabIds[profileId] == tabId) {
-                    remaining[closedIdx.coerceAtMost(remaining.lastIndex)].id
-                } else {
-                    current.activeNormalTabIds[profileId] ?: remaining.first().id
+            } else {
+                _workspaceState.update { current ->
+                    val nextActive = if (current.activeNormalTabIds[profileId] == tabId) {
+                        remaining[closedIdx.coerceAtMost(remaining.lastIndex)].id
+                    } else {
+                        current.activeNormalTabIds[profileId] ?: remaining.first().id
+                    }
+                    current.copy(
+                        profileTabs = current.profileTabs + (profileId to remaining),
+                        activeNormalTabIds = current.activeNormalTabIds + (profileId to nextActive),
+                    )
                 }
-                current.copy(
-                    profileTabs = current.profileTabs + (profileId to remaining),
-                    activeNormalTabIds = current.activeNormalTabIds + (profileId to nextActive),
-                )
             }
+            saveSessionNow()
         }
-    }
 
     fun closeAllTabsInCurrentSpace() {
         val state = _workspaceState.value
@@ -821,6 +958,7 @@ class BrowserTabManager(
                     activeNormalTabIds = current.activeNormalTabIds + (profileId to replacement.id),
                 )
             }
+            saveSessionNow()
         }
     }
 
@@ -860,6 +998,7 @@ class BrowserTabManager(
             runCatching { sharedWpeContext?.cookieManager?.removeAllCookies(WPECallback { _ -> }) }
         }
         syncActiveVideoState()
+        saveSessionNow()
     }
 
     fun ensureTabBeforeLeavingOverview() {
@@ -892,18 +1031,19 @@ class BrowserTabManager(
                     activeNormalTabIds = state.activeNormalTabIds + (profileId to fresh.id),
                 )
             }
-        } else {
-            _workspaceState.update { state ->
-                state.copy(
-                    activeProfileId = profileId,
-                    isPrivateMode = false,
-                    activeNormalTabIds = state.activeNormalTabIds + (
-                        profileId to (state.activeNormalTabIds[profileId] ?: existingTabs.first().id)
-                    ),
-                )
+            } else {
+                _workspaceState.update { state ->
+                    state.copy(
+                        activeProfileId = profileId,
+                        isPrivateMode = false,
+                        activeNormalTabIds = state.activeNormalTabIds + (
+                            profileId to (state.activeNormalTabIds[profileId] ?: existingTabs.first().id)
+                        ),
+                    )
+                }
             }
+            saveSessionNow()
         }
-    }
 
     fun createProfile(
         name: String,
@@ -940,6 +1080,7 @@ class BrowserTabManager(
                 activeNormalTabIds = state.activeNormalTabIds + (newProfile.id to initialTab.id),
             )
         }
+        saveSessionNow()
         return true
     }
 
@@ -974,6 +1115,7 @@ class BrowserTabManager(
         ) {
             selectProfile(BrowserProfile.DEFAULT_PROFILE_ID)
         }
+        saveSessionNow()
     }
 
     fun destroyAll() {
@@ -989,6 +1131,7 @@ class BrowserTabManager(
             viewportMode = prefs.viewportMode,
             darkModeForWebsites = prefs.darkModeForWebsites,
             useWebsiteDarkTheme = prefs.useWebsiteDarkTheme,
+            webDarkIntensityPercent = prefs.webDarkIntensityPercent,
             webDarkBrightnessPercent = prefs.webDarkBrightnessPercent,
             pageTextSizePercent = prefs.pageTextSizePercent,
             blockPopups = prefs.blockPopups,
@@ -1020,6 +1163,7 @@ class BrowserTabManager(
         _activeVideoState.value = activeController()?.videoState?.value ?: WebVideoState()
         _pendingSslWarning.value = null
         _pendingExternalAppUri.value = null
+        _pendingContextMenu.value = null
     }
 
     private fun bumpPrivacyStats(
@@ -1044,6 +1188,9 @@ class BrowserTabManager(
     ) {
         val controller = BrowserController(
             initialUrl = tab.url,
+            initialTitle = tab.title,
+            initialDesktopMode = tab.isDesktopMode,
+            initialPageScalePercent = tab.pageScalePercent,
             shieldRepository = shieldRepository,
         )
         controller.updateRuntimePolicy(
@@ -1051,6 +1198,17 @@ class BrowserTabManager(
             httpAllowedHosts = allowedHttpHosts.toSet(),
             reapplyShield = false,
         )
+        controller.onPageVisited = { visitedUrl, visitedTitle ->
+            historyRepository.recordVisit(visitedUrl, visitedTitle, isPrivate)
+        }
+        controller.onDownloadRequested = { dlUrl ->
+            downloadsRepository.enqueueDownload(dlUrl)
+        }
+        controller.onContextMenuRequested = { menu ->
+            if (_workspaceState.value.activeTabId == tab.id) {
+                _pendingContextMenu.value = menu
+            }
+        }
         controller.onShieldBlockedDelta = { delta ->
             shieldRepository.addBlockedDelta(delta)
             bumpPrivacyStats(adActivityDelta = delta.toInt())
@@ -1101,16 +1259,26 @@ class BrowserTabManager(
                 }
             }
         }
-        controller.onBackdropSampleRequested = {
-            if (_workspaceState.value.activeTabId == tab.id) {
-                requestBottomBackdropSample()
-            }
-        }
+        var lastSavedUrl = tab.url
+        var lastSavedTitle = tab.title
+        var lastSavedHome = tab.isHomeScreen
+        var lastSavedDesktop = tab.isDesktopMode
+        var lastSavedScale = tab.pageScalePercent
         val job = scope.launch {
             controller.state.collect { browserState ->
                 updateTabFromController(tab.id, browserState)
-                if (browserState.isHomeScreen && _workspaceState.value.activeTabId == tab.id) {
-                    _bottomBackdropBitmap.value = null
+                val structuralChange = browserState.currentUrl != lastSavedUrl ||
+                    browserState.title != lastSavedTitle ||
+                    browserState.isHomeScreen != lastSavedHome ||
+                    browserState.isDesktopMode != lastSavedDesktop ||
+                    browserState.pageScalePercent != lastSavedScale
+                if (!isPrivate && structuralChange && !browserState.isLoading) {
+                    lastSavedUrl = browserState.currentUrl
+                    lastSavedTitle = browserState.title
+                    lastSavedHome = browserState.isHomeScreen
+                    lastSavedDesktop = browserState.isDesktopMode
+                    lastSavedScale = browserState.pageScalePercent
+                    saveSessionNow()
                 }
             }
         }
@@ -1157,7 +1325,54 @@ class BrowserTabManager(
                 scrollDirection = browserState.scrollDirection,
                 scrollEventSeq = browserState.scrollEventSeq,
                 blockedAdsCount = browserState.blockedAdsCount,
+                loadError = browserState.loadError,
             )
+        }
+    }
+
+    private fun closeAllNormalTabsAcrossProfiles() {
+        val current = _workspaceState.value
+        val updatedTabs = linkedMapOf<String, List<BrowserTab>>()
+        val updatedActiveIds = linkedMapOf<String, String>()
+        current.profiles.forEach { profile ->
+            current.profileTabs[profile.id].orEmpty().forEach { destroySession(it.id) }
+            val fresh = buildTabRecord(id = newTabId(), url = "", isPrivate = false)
+            createSession(tab = fresh, profileId = profile.id, isPrivate = false)
+            updatedTabs[profile.id] = listOf(fresh)
+            updatedActiveIds[profile.id] = fresh.id
+        }
+        _workspaceState.update { state ->
+            state.copy(
+                profileTabs = updatedTabs,
+                activeNormalTabIds = updatedActiveIds,
+            )
+        }
+    }
+
+    private fun saveSessionNow() {
+        sessionStore.saveWorkspace(_workspaceState.value)
+    }
+
+    private fun computeCacheSizeBytesExcludingUpdates(): Long {
+        fun dirSize(file: File): Long {
+            if (!file.exists()) return 0L
+            if (file.isFile) return file.length()
+            return file.listFiles()?.sumOf { child -> dirSize(child) } ?: 0L
+        }
+        return runCatching {
+            appContext.cacheDir.listFiles()
+                ?.filter { it.name != "updates" }
+                ?.sumOf { dirSize(it) } ?: 0L
+        }.getOrDefault(0L)
+    }
+
+    private fun clearAppCacheExcludingUpdates() {
+        runCatching {
+            appContext.cacheDir.listFiles()?.forEach { file ->
+                if (file.name != "updates") {
+                    file.deleteRecursively()
+                }
+            }
         }
     }
 
@@ -1196,15 +1411,20 @@ class BrowserTabManager(
         id: String,
         url: String,
         isPrivate: Boolean,
+        titleOverride: String? = null,
+        isDesktopMode: Boolean = false,
+        pageScalePercent: Int = AppConfig.DEFAULT_PAGE_SCALE_PERCENT,
     ): BrowserTab {
         val isHome = url.isBlank()
         val domain = if (isHome) "Search or enter URL" else UrlResolver.extractDisplayDomain(url)
-        val title = if (isHome) "Home" else domain
+        val title = if (isHome) "Home" else titleOverride?.takeIf { it.isNotBlank() } ?: domain
         return BrowserTab(
             id = id,
             title = title,
             url = url,
             displayDomain = domain,
+            isDesktopMode = isDesktopMode,
+            pageScalePercent = pageScalePercent,
             isPrivate = isPrivate,
             isHomeScreen = isHome,
         )

@@ -49,6 +49,7 @@ import com.asmo.browser.ui.theme.LocalLucentVisualConfig
 import com.asmo.browser.ui.theme.LucentCircleButton
 import com.asmo.browser.ui.theme.LucentDialogSurface
 import com.asmo.browser.ui.theme.LucentMotion
+import com.asmo.browser.ui.theme.LucentSettingsCardSurface
 import com.asmo.browser.ui.theme.rememberLucentHapticTrigger
 import kotlinx.coroutines.launch
 
@@ -73,6 +74,7 @@ fun BookmarksOverlay(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .background(palette.settingsBackdrop)
             .statusBarsPadding()
             .navigationBarsPadding()
             .nestedScroll(headerController.nestedScrollConnection)
@@ -175,7 +177,7 @@ fun BookmarksOverlay(
                             color = palette.primaryText,
                         )
                         Text(
-                            text = "Tap the star inside the bottom capsule while browsing to save your favorite pages here.",
+                            text = "Tap ••• → Bookmark while browsing to save your favorite pages here.",
                             fontFamily = GeistFontFamily,
                             fontSize = 14.sp,
                             color = palette.secondaryText,
@@ -195,9 +197,9 @@ fun BookmarksOverlay(
                     key = { _, item -> item.id },
                 ) { _, bookmark ->
                     val domain = UrlResolver.extractDisplayDomain(bookmark.url)
-                    LucentDialogSurface(
+                    LucentSettingsCardSurface(
                         modifier = Modifier.fillMaxWidth(),
-                        elevation = 10.dp,
+                        elevation = 8.dp,
                     ) {
                         Row(
                             modifier = Modifier

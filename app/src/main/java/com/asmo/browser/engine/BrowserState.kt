@@ -8,6 +8,13 @@ enum class WebScrollDirection {
     UP,
 }
 
+data class PageLoadError(
+    val url: String,
+    val title: String,
+    val description: String,
+    val statusCode: Int? = null,
+)
+
 data class BrowserState(
     val currentUrl: String = "",
     val title: String = "Home",
@@ -21,4 +28,5 @@ data class BrowserState(
     val scrollDirection: WebScrollDirection = WebScrollDirection.NONE,
     val scrollEventSeq: Int = 0,
     val blockedAdsCount: Int = 0,
+    val loadError: PageLoadError? = null,
 )

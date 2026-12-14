@@ -21,6 +21,7 @@ data class BrowserTab(
     val scrollDirection: WebScrollDirection = WebScrollDirection.NONE,
     val scrollEventSeq: Int = 0,
     val blockedAdsCount: Int = 0,
+    val loadError: PageLoadError? = null,
 )
 
 data class BrowserWorkspaceState(

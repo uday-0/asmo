@@ -48,7 +48,6 @@ val GeistTypography = Typography(
 data class LucentVisualConfig(
     val glassIntensity: LucentGlassIntensity = LucentGlassIntensity.BALANCED,
     val motionStyle: FluidMotionStyle = FluidMotionStyle.BUBBLY,
-    val colorfulTabAccents: Boolean = true,
     val hapticsEnabled: Boolean = true,
 ) {
     val fillAlphaMultiplier: Float
@@ -100,7 +99,12 @@ data class LucentPalette(
     val secondaryText: Color,
     val subtleControlFill: Color,
     val accent: Color,
+    val onAccent: Color,
     val privateAccent: Color,
+    val monochromeNeutralBadgeFill: Color,
+    val settingsBackdrop: Color,
+    val settingsCardFill: Color,
+    val settingsBorder: Color,
     val normalOverviewScrim: Color,
     val privateOverviewScrim: Color,
     val popoverScrim: Color,
@@ -126,6 +130,9 @@ data class LucentPalette(
     fun activeAccent(isPrivate: Boolean): Color =
         if (isPrivate) privateAccent else accent
 
+    fun onActiveAccent(isPrivate: Boolean): Color =
+        if (isPrivate) Color.White else onAccent
+
     fun overviewBackdropScrim(isPrivate: Boolean): Color =
         if (isPrivate) privateOverviewScrim else normalOverviewScrim
 }
@@ -148,8 +155,13 @@ private val LightLucentPalette = LucentPalette(
     primaryText = Color(0xFF12151C),
     secondaryText = Color(0xFF535C6B),
     subtleControlFill = Color.Black.copy(alpha = 0.055f),
-    accent = Color(0xFF0A84FF),
+    accent = Color(0xFF14161A),
+    onAccent = Color.White,
     privateAccent = Color(0xFF705CF6),
+    monochromeNeutralBadgeFill = Color(0xFFE7EBF2),
+    settingsBackdrop = Color(0xFFF1F4F9),
+    settingsCardFill = Color(0xEBFFFFFF),
+    settingsBorder = Color.Black.copy(alpha = 0.08f),
     normalOverviewScrim = Color(0x6CF1F5FC),
     privateOverviewScrim = Color(0x78E5DDFD),
     popoverScrim = Color(0x400B1018),
@@ -175,8 +187,13 @@ private val DarkLucentPalette = LucentPalette(
     primaryText = Color(0xFFF6F8FC),
     secondaryText = Color(0xFFB3BCCB),
     subtleControlFill = Color.White.copy(alpha = 0.095f),
-    accent = Color(0xFF5AA2FF),
+    accent = Color(0xFFF2F4F8),
+    onAccent = Color(0xFF12151C),
     privateAccent = Color(0xFFB7AAFF),
+    monochromeNeutralBadgeFill = Color(0xFF232732),
+    settingsBackdrop = Color(0xFF090A0D),
+    settingsCardFill = Color(0xE015181F),
+    settingsBorder = Color.White.copy(alpha = 0.08f),
     normalOverviewScrim = Color(0x68141822),
     privateOverviewScrim = Color(0x78231A38),
     popoverScrim = Color(0x6C000000),
@@ -190,25 +207,25 @@ val LocalLucentBackdropState = staticCompositionLocalOf<LucentBackdropState?> { 
 val LocalLucentVisualConfig = compositionLocalOf { LucentVisualConfig() }
 
 private val LightMaterialColors = lightColorScheme(
-    primary = Color(0xFF0A84FF),
+    primary = Color(0xFF14161A),
     onPrimary = Color.White,
     surface = Color(0xFFF5F7FA),
     onSurface = Color(0xFF14161A),
     surfaceVariant = Color(0xFFE8ECF2),
     onSurfaceVariant = Color(0xFF565E6C),
-    background = Color(0xFFFFFFFF),
+    background = Color(0xFFF1F4F9),
     onBackground = Color(0xFF14161A),
     error = Color(0xFFE53935),
 )
 
 private val DarkMaterialColors = darkColorScheme(
-    primary = Color(0xFF5AA2FF),
-    onPrimary = Color.White,
-    surface = Color(0xFF20242E),
+    primary = Color(0xFFF2F4F8),
+    onPrimary = Color(0xFF12151C),
+    surface = Color(0xFF15181F),
     onSurface = Color(0xFFF3F4F6),
-    surfaceVariant = Color(0xFF2B303C),
+    surfaceVariant = Color(0xFF232732),
     onSurfaceVariant = Color(0xFFB0B8C8),
-    background = Color(0xFF14171E),
+    background = Color(0xFF090A0D),
     onBackground = Color(0xFFF3F4F6),
     error = Color(0xFFFF6259),
 )

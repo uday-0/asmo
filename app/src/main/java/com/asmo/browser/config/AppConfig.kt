@@ -25,8 +25,12 @@ object AppConfig {
     const val MAX_TEXT_SIZE_PERCENT = 150
     const val TEXT_SIZE_STEP_PERCENT = 5
 
+    const val DEFAULT_DARK_INTENSITY_PERCENT = 70
+    const val MIN_DARK_INTENSITY_PERCENT = 0
+    const val MAX_DARK_INTENSITY_PERCENT = 100
+
     const val DEFAULT_DARK_BRIGHTNESS_PERCENT = 90
-    const val MIN_DARK_BRIGHTNESS_PERCENT = 50
+    const val MIN_DARK_BRIGHTNESS_PERCENT = 60
     const val MAX_DARK_BRIGHTNESS_PERCENT = 100
     const val DARK_BRIGHTNESS_STEP_PERCENT = 5
 
@@ -38,6 +42,10 @@ object AppConfig {
     fun clampTextSizePercent(value: Int): Int {
         val stepped = ((value + (TEXT_SIZE_STEP_PERCENT / 2)) / TEXT_SIZE_STEP_PERCENT) * TEXT_SIZE_STEP_PERCENT
         return stepped.coerceIn(MIN_TEXT_SIZE_PERCENT, MAX_TEXT_SIZE_PERCENT)
+    }
+
+    fun clampDarkIntensityPercent(value: Int): Int {
+        return value.coerceIn(MIN_DARK_INTENSITY_PERCENT, MAX_DARK_INTENSITY_PERCENT)
     }
 
     fun clampDarkBrightnessPercent(value: Int): Int {

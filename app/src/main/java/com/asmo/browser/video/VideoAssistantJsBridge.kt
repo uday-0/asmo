@@ -1,39 +1,66 @@
 package com.asmo.browser.video
 
 object VideoAssistantJsBridge {
-    val INSTALL_AND_READ_VIDEO_STATE_JS = """
+    val INSTALL_VIDEO_EVENTS_JS = """
         (function() {
           try {
             if (!window.__asmoVideoBridge) {
-              window.__asmoVideoBridge = {
+              var br = {
                 aspectFill: false,
                 assistantFullscreen: false,
+                activeVideo: null,
+                lastTimeUpdateMs: 0,
+                cachedSnapshot: { hasVideo: false },
                 findActiveVideo: function() {
-                  var videos = document.querySelectorAll('video');
+                  var cur = br.activeVideo;
+                  if (cur && cur.isConnected && (!cur.paused && !cur.ended || cur.readyState > 0)) {
+                    return cur;
+                  }
+                  var videos = document.getElementsByTagName('video');
                   if (!videos || videos.length === 0) return null;
                   var best = null;
                   var bestScore = -1;
-                  for (var i = 0; i < videos.length; i++) {
+                  for (var i = 0; i < videos.length && i < 8; i++) {
                     var v = videos[i];
                     if (!v) continue;
-                    var rect = v.getBoundingClientRect ? v.getBoundingClientRect() : { width: 0, height: 0 };
-                    var area = (rect.width || 0) * (rect.height || 0);
-                    var playingBonus = (!v.paused && !v.ended && v.readyState > 1) ? 10000000 : 0;
-                    var srcBonus = (v.currentSrc || v.src || v.readyState > 0) ? 100000 : 0;
-                    var score = playingBonus + srcBonus + area;
+                    var playingBonus = (!v.paused && !v.ended && v.readyState > 1) ? 10000 : 0;
+                    var srcBonus = (v.currentSrc || v.src || v.readyState > 0) ? 100 : 0;
+                    var score = playingBonus + srcBonus;
                     if (score > bestScore) {
                       bestScore = score;
                       best = v;
                     }
                   }
+                  br.activeVideo = best;
                   return best;
+                },
+                refreshSnapshot: function(targetVideo) {
+                  var v = targetVideo || br.findActiveVideo();
+                  if (!v || (!v.currentSrc && !v.src && v.readyState < 1)) {
+                    if (br.assistantFullscreen) br.setFullscreenDom(false);
+                    br.cachedSnapshot = { hasVideo: false };
+                    return br.cachedSnapshot;
+                  }
+                  var isNativeFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+                  var rawTitle = document.title || '';
+                  br.cachedSnapshot = {
+                    hasVideo: true,
+                    isPlaying: !v.paused && !v.ended,
+                    currentTime: isFinite(v.currentTime) ? v.currentTime : 0,
+                    duration: isFinite(v.duration) ? v.duration : 0,
+                    playbackRate: isFinite(v.playbackRate) ? v.playbackRate : 1,
+                    muted: !!v.muted || v.volume === 0,
+                    title: rawTitle,
+                    isFullscreen: br.assistantFullscreen || isNativeFs,
+                    aspectFill: !!br.aspectFill
+                  };
+                  return br.cachedSnapshot;
                 },
                 applyAspectStyle: function(v, fill) {
                   if (!v) return;
                   v.style.objectFit = fill ? 'cover' : 'contain';
                 },
                 setFullscreenDom: function(enable) {
-                  var br = window.__asmoVideoBridge;
                   br.assistantFullscreen = !!enable;
                   var v = br.findActiveVideo();
                   var styleId = 'asmo-video-fs-style';
@@ -71,39 +98,43 @@ object VideoAssistantJsBridge {
                   br.applyAspectStyle(v, br.aspectFill);
                 }
               };
-            }
+              window.__asmoVideoBridge = br;
 
+              var onMediaEvt = function(ev) {
+                var target = ev && ev.target;
+                if (!target || target.tagName !== 'VIDEO') return;
+                if (ev.type === 'timeupdate') {
+                  var now = Date.now();
+                  if (!br.assistantFullscreen && (now - br.lastTimeUpdateMs) < 1000) return;
+                  br.lastTimeUpdateMs = now;
+                }
+                br.activeVideo = target;
+                br.refreshSnapshot(target);
+              };
+
+              document.addEventListener('play', onMediaEvt, true);
+              document.addEventListener('pause', onMediaEvt, true);
+              document.addEventListener('ended', onMediaEvt, true);
+              document.addEventListener('loadedmetadata', onMediaEvt, true);
+              document.addEventListener('ratechange', onMediaEvt, true);
+              document.addEventListener('volumechange', onMediaEvt, true);
+              document.addEventListener('timeupdate', onMediaEvt, true);
+            }
+            window.__asmoVideoBridge.refreshSnapshot(null);
+          } catch (_e) {}
+        })();
+    """.trimIndent()
+
+    val INSTALL_AND_READ_VIDEO_STATE_JS = """
+        (function() {
+          try {
+            if (!window.__asmoVideoBridge) {
+              $INSTALL_VIDEO_EVENTS_JS
+            }
             var br = window.__asmoVideoBridge;
-            var v = br.findActiveVideo();
-            if (!v || (!v.currentSrc && !v.src && v.readyState < 1)) {
-              if (br.assistantFullscreen) br.setFullscreenDom(false);
-              return JSON.stringify({ hasVideo: false });
-            }
-
-            var rect = v.getBoundingClientRect ? v.getBoundingClientRect() : { width: 0, height: 0 };
-            var hasRenderedBounds = rect.width >= 60 && rect.height >= 40;
-            if (!hasRenderedBounds && v.paused && v.currentTime === 0) {
-              return JSON.stringify({ hasVideo: false });
-            }
-
-            var isNativeFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
-            var rawTitle = document.title || '';
-            var ytTitle = document.querySelector('h2.slim-video-information-title, .slim-video-information-title, #title h1');
-            if (ytTitle && ytTitle.textContent) {
-              rawTitle = ytTitle.textContent.trim();
-            }
-
-            return JSON.stringify({
-              hasVideo: true,
-              isPlaying: !v.paused && !v.ended,
-              currentTime: isFinite(v.currentTime) ? v.currentTime : 0,
-              duration: isFinite(v.duration) ? v.duration : 0,
-              playbackRate: isFinite(v.playbackRate) ? v.playbackRate : 1,
-              muted: !!v.muted || v.volume === 0,
-              title: rawTitle,
-              isFullscreen: br.assistantFullscreen || isNativeFs,
-              aspectFill: !!br.aspectFill
-            });
+            if (!br) return '';
+            var snap = br.assistantFullscreen ? br.refreshSnapshot(null) : br.cachedSnapshot;
+            return JSON.stringify(snap || { hasVideo: false });
           } catch (_e) {
             return '';
           }
@@ -113,7 +144,8 @@ object VideoAssistantJsBridge {
     fun buildTogglePlayCall(): String = """
         (function() {
           try {
-            var v = window.__asmoVideoBridge && window.__asmoVideoBridge.findActiveVideo();
+            var br = window.__asmoVideoBridge;
+            var v = br && br.findActiveVideo();
             if (!v) return;
             if (v.paused || v.ended) {
               var p = v.play();
@@ -121,6 +153,7 @@ object VideoAssistantJsBridge {
             } else {
               v.pause();
             }
+            br.refreshSnapshot(v);
           } catch (_e) {}
         })();
     """.trimIndent()
@@ -128,11 +161,12 @@ object VideoAssistantJsBridge {
     fun buildSeekByCall(deltaSeconds: Float): String = """
         (function() {
           try {
-            var v = window.__asmoVideoBridge && window.__asmoVideoBridge.findActiveVideo();
+            var br = window.__asmoVideoBridge;
+            var v = br && br.findActiveVideo();
             if (!v) return;
             var dur = isFinite(v.duration) && v.duration > 0 ? v.duration : Number.MAX_SAFE_INTEGER;
-            var next = Math.max(0, Math.min(dur, (v.currentTime || 0) + ($deltaSeconds)));
-            v.currentTime = next;
+            v.currentTime = Math.max(0, Math.min(dur, (v.currentTime || 0) + ($deltaSeconds)));
+            br.refreshSnapshot(v);
           } catch (_e) {}
         })();
     """.trimIndent()
@@ -140,10 +174,12 @@ object VideoAssistantJsBridge {
     fun buildSeekToCall(targetSeconds: Float): String = """
         (function() {
           try {
-            var v = window.__asmoVideoBridge && window.__asmoVideoBridge.findActiveVideo();
+            var br = window.__asmoVideoBridge;
+            var v = br && br.findActiveVideo();
             if (!v) return;
             var dur = isFinite(v.duration) && v.duration > 0 ? v.duration : Number.MAX_SAFE_INTEGER;
             v.currentTime = Math.max(0, Math.min(dur, $targetSeconds));
+            br.refreshSnapshot(v);
           } catch (_e) {}
         })();
     """.trimIndent()
@@ -151,9 +187,11 @@ object VideoAssistantJsBridge {
     fun buildSetPlaybackRateCall(rate: Float): String = """
         (function() {
           try {
-            var v = window.__asmoVideoBridge && window.__asmoVideoBridge.findActiveVideo();
+            var br = window.__asmoVideoBridge;
+            var v = br && br.findActiveVideo();
             if (!v) return;
             v.playbackRate = $rate;
+            br.refreshSnapshot(v);
           } catch (_e) {}
         })();
     """.trimIndent()
@@ -161,9 +199,11 @@ object VideoAssistantJsBridge {
     fun buildToggleMuteCall(): String = """
         (function() {
           try {
-            var v = window.__asmoVideoBridge && window.__asmoVideoBridge.findActiveVideo();
+            var br = window.__asmoVideoBridge;
+            var v = br && br.findActiveVideo();
             if (!v) return;
             v.muted = !v.muted;
+            br.refreshSnapshot(v);
           } catch (_e) {}
         })();
     """.trimIndent()
@@ -176,6 +216,7 @@ object VideoAssistantJsBridge {
             br.aspectFill = ${fill};
             var v = br.findActiveVideo();
             br.applyAspectStyle(v, ${fill});
+            br.refreshSnapshot(v);
           } catch (_e) {}
         })();
     """.trimIndent()
@@ -184,7 +225,10 @@ object VideoAssistantJsBridge {
         (function() {
           try {
             var br = window.__asmoVideoBridge;
-            if (br) br.setFullscreenDom(${enable});
+            if (br) {
+              br.setFullscreenDom(${enable});
+              br.refreshSnapshot(null);
+            }
           } catch (_e) {}
         })();
     """.trimIndent()

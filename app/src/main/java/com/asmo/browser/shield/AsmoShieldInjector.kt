@@ -262,20 +262,6 @@ object AsmoShieldInjector {
                     if (inspectNode(newNode)) return newNode;
                     return origInsertBefore.apply(this, arguments);
                   };
-
-                  if (typeof MutationObserver === 'function' && document.documentElement) {
-                    var obs = new MutationObserver(function(mutations) {
-                      for (var i = 0; i < mutations.length; i++) {
-                        var added = mutations[i].addedNodes;
-                        for (var j = 0; j < added.length; j++) {
-                          if (inspectNode(added[j]) && added[j].parentNode) {
-                            added[j].parentNode.removeChild(added[j]);
-                          }
-                        }
-                      }
-                    });
-                    obs.observe(document.documentElement, { childList: true, subtree: true });
-                  }
                 }
 
                 // Execute uBO-compatible scriptlets (json-prune, set-constant, abort-on-property-read)

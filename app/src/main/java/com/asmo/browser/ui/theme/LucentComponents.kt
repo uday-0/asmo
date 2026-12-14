@@ -358,6 +358,7 @@ fun LucentCircleButton(
 fun LucentDialogSurface(
     modifier: Modifier = Modifier,
     fillColorOverride: Color? = null,
+    borderColorOverride: Color? = null,
     elevation: Dp = 20.dp,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -368,8 +369,30 @@ fun LucentDialogSurface(
         isCapsule = false,
         elevated = true,
         fillColorOverride = fillColorOverride,
+        borderColorOverride = borderColorOverride,
         elevation = elevation,
         blurRadius = 26.dp,
+        content = content,
+    )
+}
+
+@Composable
+fun LucentSettingsCardSurface(
+    modifier: Modifier = Modifier,
+    elevation: Dp = 6.dp,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val palette = LocalLucentPalette.current
+    LucentSurface(
+        modifier = modifier,
+        shape = RoundedCornerShape(28.dp),
+        cornerRadiusDp = 28.dp,
+        isCapsule = false,
+        elevated = false,
+        fillColorOverride = palette.settingsCardFill,
+        borderColorOverride = palette.settingsBorder,
+        elevation = elevation,
+        blurRadius = 18.dp,
         content = content,
     )
 }

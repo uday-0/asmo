@@ -1,6 +1,8 @@
 package com.asmo.browser
 
 import android.app.PictureInPictureParams
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
@@ -33,14 +35,19 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) {
+            handleExternalViewIntent(intent)
+        }
 
         setContent {
             val workspaceState by viewModel.tabManager.workspaceState.collectAsState()
             val updateState by viewModel.appUpdater.uiState.collectAsState()
-            val bottomBackdropBitmap by viewModel.tabManager.bottomBackdropBitmap.collectAsState()
+            val historyEntries by viewModel.tabManager.historyEntries.collectAsState()
+            val downloadRecords by viewModel.tabManager.downloadRecords.collectAsState()
             val activeVideoState by viewModel.tabManager.activeVideoState.collectAsState()
             val pendingSslWarning by viewModel.tabManager.pendingSslWarning.collectAsState()
             val pendingExternalAppUri by viewModel.tabManager.pendingExternalAppUri.collectAsState()
+            val pendingContextMenu by viewModel.tabManager.pendingContextMenu.collectAsState()
             val customVideoView by viewModel.tabManager.customVideoView.collectAsState()
             val isInPipMode by isInPipModeFlow.collectAsState()
 
@@ -73,7 +80,6 @@ class MainActivity : FragmentActivity() {
             val visualConfig = LucentVisualConfig(
                 glassIntensity = workspaceState.preferences.lucentGlassIntensity,
                 motionStyle = workspaceState.preferences.fluidMotionStyle,
-                colorfulTabAccents = workspaceState.preferences.colorfulTabAccents,
                 hapticsEnabled = workspaceState.preferences.hapticsEnabled,
             )
 
@@ -121,24 +127,50 @@ class MainActivity : FragmentActivity() {
                 BrowserScreen(
                     workspaceState = workspaceState,
                     updateState = updateState,
-                    bottomBackdropBitmap = bottomBackdropBitmap,
+                    historyEntries = historyEntries,
+                    downloadRecords = downloadRecords,
                     activeVideoState = activeVideoState,
                     pendingSslWarning = pendingSslWarning,
                     pendingExternalAppUri = pendingExternalAppUri,
+                    pendingContextMenu = pendingContextMenu,
                     customVideoView = customVideoView,
                     isInPipMode = isInPipMode,
                     secretLockFeedbackMessage = secretLockFeedback,
                     getOrCreateWebView = viewModel.tabManager::getOrCreateWebView,
                     getRetainedWebViews = viewModel.tabManager::getRetainedWebViews,
                     onCapturePreview = { viewModel.tabManager.captureActiveTabPreview() },
-                    onRequestBottomBackdropSample = viewModel.tabManager::requestBottomBackdropSample,
                     onBack = viewModel.tabManager::goBack,
                     onForward = viewModel.tabManager::goForward,
                     onReloadOrStop = viewModel.tabManager::reloadOrStop,
+                    onReturnHome = { viewModel.tabManager.activeController()?.returnToHomeScreen() },
                     onSubmitAddress = viewModel.tabManager::loadInput,
                     onToggleBookmark = viewModel.tabManager::toggleActiveTabBookmark,
                     onOpenBookmark = viewModel.tabManager::openBookmark,
                     onDeleteBookmark = viewModel.tabManager::removeBookmark,
+                    onOpenHistoryEntry = viewModel.tabManager::openHistoryEntry,
+                    onDeleteHistoryEntry = viewModel.tabManager::deleteHistoryEntry,
+                    onClearAllHistory = viewModel.tabManager::clearAllHistory,
+                    onRefreshDownloads = viewModel.tabManager::refreshDownloads,
+                    onOpenDownload = { record ->
+                        if (!viewModel.tabManager.openDownload(record)) {
+                            Toast.makeText(this@MainActivity, "No app available to open this file.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onDeleteDownload = viewModel.tabManager::deleteDownload,
+                    onFindInPage = viewModel.tabManager::findInPage,
+                    onClearFindInPage = viewModel.tabManager::clearFindInPage,
+                    onDismissContextMenu = viewModel.tabManager::dismissContextMenu,
+                    onOpenNewForegroundTab = { url -> viewModel.tabManager.openUrlInNewForegroundTab(url) },
+                    onOpenBackgroundTab = { url ->
+                        viewModel.tabManager.openUrlInBackgroundTab(url)
+                        Toast.makeText(this@MainActivity, "Opened in background tab", Toast.LENGTH_SHORT).show()
+                    },
+                    onCopyUrl = ::copyTextToClipboard,
+                    onDownloadUrl = { url ->
+                        val record = viewModel.tabManager.enqueueDownload(url)
+                        val msg = if (record != null) "Downloading ${record.fileName}" else "Unable to start download"
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                    },
                     onSelectTab = viewModel.tabManager::switchTab,
                     onCloseTab = viewModel.tabManager::closeTab,
                     onCloseAllTabs = viewModel.tabManager::closeAllTabsInCurrentSpace,
@@ -153,10 +185,10 @@ class MainActivity : FragmentActivity() {
                     onSelectAppThemeMode = viewModel.tabManager::setAppThemeMode,
                     onToggleDarkModeForWebsites = viewModel.tabManager::setDarkModeForWebsites,
                     onToggleUseWebsiteDarkTheme = viewModel.tabManager::setUseWebsiteDarkTheme,
+                    onChangeWebDarkIntensity = viewModel.tabManager::setWebDarkIntensityPercent,
                     onChangeWebDarkBrightness = viewModel.tabManager::setWebDarkBrightnessPercent,
                     onSelectHomeGradientPreset = viewModel.tabManager::setHomeGradientPreset,
                     onSelectGlassIntensity = viewModel.tabManager::setLucentGlassIntensity,
-                    onToggleColorfulTabAccents = viewModel.tabManager::setColorfulTabAccents,
                     onSelectMotionStyle = viewModel.tabManager::setFluidMotionStyle,
                     onToggleHaptics = viewModel.tabManager::setHapticsEnabled,
                     onToggleVideoAssistant = viewModel.tabManager::setVideoAssistantEnabled,
@@ -195,7 +227,8 @@ class MainActivity : FragmentActivity() {
                     onChangeDesktopDefaultScale = viewModel.tabManager::setDesktopDefaultScale,
                     onToggleBlockPopups = viewModel.tabManager::setBlockPopups,
                     onToggleEnableJavaScript = viewModel.tabManager::setEnableJavaScript,
-                    onClearBrowsingData = viewModel.tabManager::clearBrowsingData,
+                    onInspectClearData = viewModel.tabManager::inspectClearBrowsingData,
+                    onClearSelectedBrowsingData = viewModel.tabManager::clearSelectedBrowsingData,
                     onSharePage = ::sharePage,
                     onSelectProfile = viewModel.tabManager::selectProfile,
                     onCreateProfile = viewModel.tabManager::createProfile,
@@ -206,6 +239,12 @@ class MainActivity : FragmentActivity() {
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleExternalViewIntent(intent)
     }
 
     override fun onResume() {
@@ -271,6 +310,23 @@ class MainActivity : FragmentActivity() {
         }.onFailure {
             Toast.makeText(this, "No app installed to handle this link.", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun handleExternalViewIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val uriString = intent.dataString?.trim() ?: return
+        if (uriString.startsWith("http://", ignoreCase = true) ||
+            uriString.startsWith("https://", ignoreCase = true)
+        ) {
+            viewModel.tabManager.openExternalIntentUrl(uriString)
+        }
+    }
+
+    private fun copyTextToClipboard(text: String) {
+        if (text.isBlank()) return
+        val clipboard = getSystemService(ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(ClipData.newPlainText("Asmo URL", text))
+        Toast.makeText(this, "Link copied", Toast.LENGTH_SHORT).show()
     }
 
     private fun sharePage(url: String, title: String) {

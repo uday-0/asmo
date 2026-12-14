@@ -1,7 +1,6 @@
 package com.asmo.browser.ui
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Rect
 import android.view.MotionEvent
 import android.view.View
@@ -10,6 +9,8 @@ import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -41,12 +42,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -62,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.asmo.browser.downloads.DownloadRecord
 import com.asmo.browser.engine.AppThemeMode
 import com.asmo.browser.engine.AsmoWebView
 import com.asmo.browser.engine.BookmarkEntry
@@ -69,17 +71,21 @@ import com.asmo.browser.engine.BottomBarViewportMode
 import com.asmo.browser.engine.BrowserProfile
 import com.asmo.browser.engine.BrowserTab
 import com.asmo.browser.engine.BrowserWorkspaceState
+import com.asmo.browser.engine.ClearDataSummary
 import com.asmo.browser.engine.FluidMotionStyle
 import com.asmo.browser.engine.HomeGradientPreset
 import com.asmo.browser.engine.LucentGlassIntensity
 import com.asmo.browser.engine.PendingSslWarning
+import com.asmo.browser.engine.PendingWebContextMenu
 import com.asmo.browser.engine.ProfileIconKey
 import com.asmo.browser.engine.SearchEngine
 import com.asmo.browser.engine.SmartAntiTrackingMode
 import com.asmo.browser.engine.WebScrollDirection
+import com.asmo.browser.history.HistoryEntry
 import com.asmo.browser.ui.components.BottomBarMode
 import com.asmo.browser.ui.components.BottomGestureBridge
 import com.asmo.browser.ui.components.CompactBottomBar
+import com.asmo.browser.ui.components.FindInPageBar
 import com.asmo.browser.ui.components.MoreActionsMenu
 import com.asmo.browser.ui.theme.GeistFontFamily
 import com.asmo.browser.ui.theme.LocalLucentBackdropState
@@ -95,6 +101,7 @@ import com.asmo.browser.updater.UpdateUiState
 import com.asmo.browser.video.FloatingVideoAssistantPill
 import com.asmo.browser.video.VideoFullscreenGestureOverlay
 import com.asmo.browser.video.WebVideoState
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 private class WebHostContainer(context: Context) : FrameLayout(context) {
@@ -120,24 +127,39 @@ private class WebHostContainer(context: Context) : FrameLayout(context) {
 fun BrowserScreen(
     workspaceState: BrowserWorkspaceState,
     updateState: UpdateUiState,
-    bottomBackdropBitmap: Bitmap?,
+    historyEntries: List<HistoryEntry>,
+    downloadRecords: List<DownloadRecord>,
     activeVideoState: WebVideoState,
     pendingSslWarning: PendingSslWarning?,
     pendingExternalAppUri: String?,
+    pendingContextMenu: PendingWebContextMenu?,
     customVideoView: Pair<View, () -> Unit>?,
     isInPipMode: Boolean,
     secretLockFeedbackMessage: String?,
     getOrCreateWebView: (tabId: String, activityContext: Context) -> AsmoWebView?,
     getRetainedWebViews: () -> List<Pair<String, AsmoWebView>>,
     onCapturePreview: () -> Unit,
-    onRequestBottomBackdropSample: (stripHeightPx: Int) -> Unit,
     onBack: () -> Boolean,
     onForward: () -> Unit,
     onReloadOrStop: () -> Unit,
+    onReturnHome: () -> Unit,
     onSubmitAddress: (String) -> Unit,
     onToggleBookmark: () -> Boolean,
     onOpenBookmark: (BookmarkEntry) -> Unit,
     onDeleteBookmark: (String) -> Unit,
+    onOpenHistoryEntry: (HistoryEntry) -> Unit,
+    onDeleteHistoryEntry: (String) -> Unit,
+    onClearAllHistory: () -> Unit,
+    onRefreshDownloads: () -> Unit,
+    onOpenDownload: (DownloadRecord) -> Unit,
+    onDeleteDownload: (DownloadRecord) -> Unit,
+    onFindInPage: (String, Int, (Int, Int) -> Unit) -> Unit,
+    onClearFindInPage: () -> Unit,
+    onDismissContextMenu: () -> Unit,
+    onOpenNewForegroundTab: (String) -> Unit,
+    onOpenBackgroundTab: (String) -> Unit,
+    onCopyUrl: (String) -> Unit,
+    onDownloadUrl: (String) -> Unit,
     onSelectTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
     onCloseAllTabs: () -> Unit,
@@ -152,10 +174,10 @@ fun BrowserScreen(
     onSelectAppThemeMode: (AppThemeMode) -> Unit,
     onToggleDarkModeForWebsites: (Boolean) -> Unit,
     onToggleUseWebsiteDarkTheme: (Boolean) -> Unit,
+    onChangeWebDarkIntensity: (Int) -> Unit,
     onChangeWebDarkBrightness: (Int) -> Unit,
     onSelectHomeGradientPreset: (HomeGradientPreset) -> Unit,
     onSelectGlassIntensity: (LucentGlassIntensity) -> Unit,
-    onToggleColorfulTabAccents: (Boolean) -> Unit,
     onSelectMotionStyle: (FluidMotionStyle) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onToggleVideoAssistant: (Boolean) -> Unit,
@@ -194,7 +216,8 @@ fun BrowserScreen(
     onChangeDesktopDefaultScale: (Int) -> Unit,
     onToggleBlockPopups: (Boolean) -> Unit,
     onToggleEnableJavaScript: (Boolean) -> Unit,
-    onClearBrowsingData: (closeOpenTabs: Boolean) -> Unit,
+    onInspectClearData: () -> ClearDataSummary,
+    onClearSelectedBrowsingData: (clearHistory: Boolean, clearCookies: Boolean, clearCache: Boolean, closeOpenNormalTabs: Boolean) -> Unit,
     onSharePage: (url: String, title: String) -> Unit,
     onSelectProfile: (String) -> Unit,
     onCreateProfile: (name: String, iconKey: ProfileIconKey, accentTint: Long) -> Boolean,
@@ -219,10 +242,17 @@ fun BrowserScreen(
     var isMoreMenuOpen by remember { mutableStateOf(false) }
     var isProfileSwitcherOpen by remember { mutableStateOf(false) }
     var isBookmarksOpen by remember { mutableStateOf(false) }
+    var isHistoryOpen by remember { mutableStateOf(false) }
+    var isDownloadsOpen by remember { mutableStateOf(false) }
     var isSettingsOpen by remember { mutableStateOf(false) }
     var isSecurityPrivacyOpen by remember { mutableStateOf(false) }
     var isCreateProfileDialogOpen by remember { mutableStateOf(false) }
     var isManageProfilesDialogOpen by remember { mutableStateOf(false) }
+
+    var isFindInPageOpen by remember { mutableStateOf(false) }
+    var findQuery by remember { mutableStateOf("") }
+    var findActiveIndex by remember { mutableIntStateOf(0) }
+    var findTotalMatches by remember { mutableIntStateOf(0) }
 
     val activeTab = workspaceState.activeTab
     val activeTabId = workspaceState.activeTabId
@@ -231,14 +261,43 @@ fun BrowserScreen(
     val isVideoFullscreen = (activeVideoState.isFullscreen || customVideoView != null) && !isHomeScreen
     val isSecretViewLocked = workspaceState.isPrivateMode && workspaceState.isSecretLocked
 
-    val bottomStripPx = with(density) { 128.dp.toPx().toInt() }
+    // Zero-blackout thumbnail bridge when switching tabs or closing Tab Overview
+    var previousRenderedTabId by remember { mutableStateOf(activeTabId) }
+    var wasOverviewOpen by remember { mutableStateOf(false) }
+    var settleTargetTabId by remember { mutableStateOf<String?>(null) }
+    var showSettleOverlay by remember { mutableStateOf(false) }
+    val settleAlpha by animateFloatAsState(
+        targetValue = if (showSettleOverlay) 1f else 0f,
+        animationSpec = tween(durationMillis = 120),
+        label = "tabSettleCrossfadeAlpha",
+    )
 
-    LaunchedEffect(activeTabId, isHomeScreen) {
+    LaunchedEffect(activeTabId, isTabOverviewOpen, isHomeScreen) {
         if (bottomBarMode != BottomBarMode.EDITING_URL) {
             bottomBarMode = BottomBarMode.EXPANDED_BAR
         }
-        if (!isHomeScreen) {
-            onRequestBottomBackdropSample(bottomStripPx)
+        val tabSwitchedOrExitedOverview = !isTabOverviewOpen &&
+            (activeTabId != previousRenderedTabId || wasOverviewOpen)
+        previousRenderedTabId = activeTabId
+        wasOverviewOpen = isTabOverviewOpen
+
+        if (isFindInPageOpen && (activeTabId != settleTargetTabId || isHomeScreen)) {
+            onClearFindInPage()
+            isFindInPageOpen = false
+            findQuery = ""
+            findActiveIndex = 0
+            findTotalMatches = 0
+        }
+
+        if (tabSwitchedOrExitedOverview && activeTab != null && !isHomeScreen &&
+            activeTab.previewBitmap?.isRecycled == false
+        ) {
+            settleTargetTabId = activeTab.id
+            showSettleOverlay = true
+            delay(190L)
+            showSettleOverlay = false
+        } else {
+            showSettleOverlay = false
         }
     }
 
@@ -257,7 +316,12 @@ fun BrowserScreen(
         }
     }
 
-    val isFullScreenOverlayOpen = isTabOverviewOpen || isSettingsOpen || isSecurityPrivacyOpen || isBookmarksOpen
+    val isFullScreenOverlayOpen = isTabOverviewOpen ||
+        isSettingsOpen ||
+        isSecurityPrivacyOpen ||
+        isBookmarksOpen ||
+        isHistoryOpen ||
+        isDownloadsOpen
     val isOverlayBlockingWeb = isHomeScreen ||
         isInPipMode ||
         isVideoFullscreen ||
@@ -266,12 +330,15 @@ fun BrowserScreen(
         isMoreMenuOpen ||
         isOverviewHeaderMenuOpen ||
         bottomBarMode == BottomBarMode.EDITING_URL ||
+        isFindInPageOpen ||
         gestureBridge.isCarouselAnimating ||
         isProfileSwitcherOpen ||
         isCreateProfileDialogOpen ||
         isManageProfilesDialogOpen ||
+        pendingContextMenu != null ||
         pendingSslWarning != null ||
         pendingExternalAppUri != null ||
+        activeTab?.loadError != null ||
         (updateState !is UpdateUiState.Idle && updateState !is UpdateUiState.Checking)
 
     fun dismissFocusAndKeyboard() {
@@ -279,10 +346,20 @@ fun BrowserScreen(
         keyboardController?.hide()
     }
 
+    fun closeFindInPage() {
+        onClearFindInPage()
+        dismissFocusAndKeyboard()
+        isFindInPageOpen = false
+        findQuery = ""
+        findActiveIndex = 0
+        findTotalMatches = 0
+    }
+
     fun openTabOverview() {
         if (bottomBarMode == BottomBarMode.EDITING_URL) {
             bottomBarMode = BottomBarMode.EXPANDED_BAR
         }
+        if (isFindInPageOpen) closeFindInPage()
         isMoreMenuOpen = false
         isOverviewHeaderMenuOpen = false
         dismissFocusAndKeyboard()
@@ -297,13 +374,11 @@ fun BrowserScreen(
         onLeaveOverview()
         bottomBarMode = BottomBarMode.EXPANDED_BAR
         isTabOverviewOpen = false
-        if (!isHomeScreen) {
-            onRequestBottomBackdropSample(bottomStripPx)
-        }
     }
 
     // Prioritized system Back navigation
-    val canHandleBack = pendingExternalAppUri != null ||
+    val canHandleBack = pendingContextMenu != null ||
+        pendingExternalAppUri != null ||
         pendingSslWarning != null ||
         isVideoFullscreen ||
         isCreateProfileDialogOpen ||
@@ -311,7 +386,10 @@ fun BrowserScreen(
         isProfileSwitcherOpen ||
         isMoreMenuOpen ||
         isOverviewHeaderMenuOpen ||
+        isFindInPageOpen ||
         isBookmarksOpen ||
+        isHistoryOpen ||
+        isDownloadsOpen ||
         isSecurityPrivacyOpen ||
         isSettingsOpen ||
         bottomBarMode == BottomBarMode.EDITING_URL ||
@@ -320,6 +398,7 @@ fun BrowserScreen(
 
     BackHandler(enabled = canHandleBack) {
         when {
+            pendingContextMenu != null -> onDismissContextMenu()
             pendingExternalAppUri != null -> onDismissExternalApp()
             pendingSslWarning != null -> onResolveSslWarning(false)
             isVideoFullscreen -> {
@@ -333,7 +412,10 @@ fun BrowserScreen(
             isProfileSwitcherOpen -> isProfileSwitcherOpen = false
             isOverviewHeaderMenuOpen -> isOverviewHeaderMenuOpen = false
             isMoreMenuOpen -> isMoreMenuOpen = false
+            isFindInPageOpen -> closeFindInPage()
             isBookmarksOpen -> isBookmarksOpen = false
+            isHistoryOpen -> isHistoryOpen = false
+            isDownloadsOpen -> isDownloadsOpen = false
             isSecurityPrivacyOpen -> isSecurityPrivacyOpen = false
             isSettingsOpen -> isSettingsOpen = false
             bottomBarMode == BottomBarMode.EDITING_URL -> {
@@ -472,6 +554,32 @@ fun BrowserScreen(
                 modifier = webHostModifier,
             )
 
+            // Zero-Blackout Settle Thumbnail Overlay while WPEView attaches/composites after swipe or Overview
+            val validSettleBitmap = activeTab?.takeIf { it.id == settleTargetTabId && !isHomeScreen }
+                ?.previewBitmap?.takeUnless { it.isRecycled }
+            if (validSettleBitmap != null && settleAlpha > 0.01f && !isFullScreenOverlayOpen && !showCarouselStage && !isVideoFullscreen && !isInPipMode) {
+                val settleImg = remember(validSettleBitmap) { validSettleBitmap.asImageBitmap() }
+                Image(
+                    bitmap = settleImg,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = webHostModifier.graphicsLayer {
+                        alpha = settleAlpha
+                    },
+                )
+            }
+
+            // Custom Offline / HTTP Error Recovery Screen
+            val activeLoadError = activeTab?.loadError
+            if (activeLoadError != null && !isHomeScreen && !isFullScreenOverlayOpen && !showCarouselStage && !isSecretViewLocked) {
+                WebErrorOverlay(
+                    error = activeLoadError,
+                    onReload = onReloadOrStop,
+                    onGoHome = onReturnHome,
+                    modifier = webHostModifier,
+                )
+            }
+
             // Home Screen Light-Blue & Pink Organic Gradient Canvas
             AnimatedVisibility(
                 visible = isHomeScreen && !isFullScreenOverlayOpen && !showCarouselStage,
@@ -499,40 +607,6 @@ fun BrowserScreen(
                             alpha = (1f - pullProgress * 0.25f).coerceIn(0.6f, 1f)
                         },
                 )
-            }
-
-            // Live Throttled Frosted PixelCopy Backdrop Strip for Webpage Bottom Capsule
-            val validBackdropBitmap = bottomBackdropBitmap?.takeUnless { it.isRecycled }
-            if (!isHomeScreen && !isFullScreenOverlayOpen && !showCarouselStage && !isVideoFullscreen && !isInPipMode && validBackdropBitmap != null) {
-                val stripImage = remember(validBackdropBitmap) { validBackdropBitmap.asImageBitmap() }
-                val stripHeight = navBarHeightDp + 104.dp
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(stripHeight)
-                        .lucentBackdropSource(
-                            state = rootBackdropState,
-                            zIndex = 0.2f,
-                            drawToScreen = (viewportMode == BottomBarViewportMode.CROPPED_VIEWPORT),
-                        ),
-                ) {
-                    Image(
-                        bitmap = stripImage,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .blur(26.dp),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                if (palette.isDark) Color(0x5212141A) else Color(0x4DF4F6FA),
-                            ),
-                    )
-                }
             }
 
             // Full-Screen 1:1 Finger-Tracked Horizontal Tab Carousel Stage (zero post-swipe freeze!)
@@ -635,9 +709,9 @@ fun BrowserScreen(
                 )
             }
 
-            // Unified Merged Bottom Capsule & EDITING_URL Overlay
+            // Unified Merged Bottom Capsule & EDITING_URL Overlay (or Find in Page Bar)
             AnimatedVisibility(
-                visible = !isFullScreenOverlayOpen && !isVideoFullscreen && !isInPipMode && !isSecretViewLocked,
+                visible = !isFullScreenOverlayOpen && !isVideoFullscreen && !isInPipMode && !isSecretViewLocked && !isFindInPageOpen,
                 enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
                     slideInVertically(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 2 },
                 exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)) +
@@ -648,9 +722,8 @@ fun BrowserScreen(
                     tabs = workspaceState.currentSpaceTabs,
                     activeTab = activeTab,
                     tabIndex = workspaceState.activeTabIndex,
+                    tabCount = workspaceState.currentSpaceTabs.size,
                     isPrivateMode = workspaceState.isPrivateMode,
-                    isBookmarked = workspaceState.isActiveTabBookmarked,
-                    activeProfileAccentTint = workspaceState.activeProfile.accentTint,
                     mode = bottomBarMode,
                     gestureBridge = gestureBridge,
                     onExpandFromCollapsed = {
@@ -673,7 +746,10 @@ fun BrowserScreen(
                     },
                     onForward = onForward,
                     onReloadOrStop = onReloadOrStop,
-                    onToggleBookmark = { onToggleBookmark() },
+                    onQuickNewTab = {
+                        onCreateNewTab()
+                        bottomBarMode = BottomBarMode.EXPANDED_BAR
+                    },
                     onSwitchAdjacentTab = onSwitchAdjacentTab,
                     onPrepareOverviewPreview = onCapturePreview,
                     onOpenTabOverview = { openTabOverview() },
@@ -681,6 +757,48 @@ fun BrowserScreen(
                         dismissFocusAndKeyboard()
                         isMoreMenuOpen = true
                     },
+                )
+            }
+
+            // Floating Find in Page Bar above keyboard
+            AnimatedVisibility(
+                visible = isFindInPageOpen && !isFullScreenOverlayOpen && !isVideoFullscreen && !isInPipMode && !isSecretViewLocked,
+                enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                    slideInVertically(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 2 },
+                exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                    slideOutVertically(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 2 },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
+                FindInPageBar(
+                    query = findQuery,
+                    activeIndexZeroBased = findActiveIndex,
+                    totalMatches = findTotalMatches,
+                    onQueryChange = { next ->
+                        findQuery = next
+                        onFindInPage(next, 0) { resolvedIdx, total ->
+                            findActiveIndex = resolvedIdx
+                            findTotalMatches = total
+                        }
+                    },
+                    onFindPrev = {
+                        if (findTotalMatches > 0) {
+                            val prevIdx = (findActiveIndex - 1 + findTotalMatches) % findTotalMatches
+                            onFindInPage(findQuery, prevIdx) { resolvedIdx, total ->
+                                findActiveIndex = resolvedIdx
+                                findTotalMatches = total
+                            }
+                        }
+                    },
+                    onFindNext = {
+                        if (findTotalMatches > 0) {
+                            val nextIdx = (findActiveIndex + 1) % findTotalMatches
+                            onFindInPage(findQuery, nextIdx) { resolvedIdx, total ->
+                                findActiveIndex = resolvedIdx
+                                findTotalMatches = total
+                            }
+                        }
+                    },
+                    onClose = { closeFindInPage() },
                 )
             }
 
@@ -698,7 +816,7 @@ fun BrowserScreen(
 
             // 2-Column Lucent Tab Overview with Top-Right Search & One UI Pull Header
             AnimatedVisibility(
-                visible = isTabOverviewOpen && !isSettingsOpen && !isSecurityPrivacyOpen && !isBookmarksOpen && !isInPipMode,
+                visible = isTabOverviewOpen && !isSettingsOpen && !isSecurityPrivacyOpen && !isBookmarksOpen && !isHistoryOpen && !isDownloadsOpen && !isInPipMode,
                 enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
                     scaleIn(LucentMotion.snappySpring(visualConfig.motionStyle), initialScale = 0.90f),
                 exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)) +
@@ -736,7 +854,7 @@ fun BrowserScreen(
 
             // One UI Pull-Down Collapsible Settings Screen
             AnimatedVisibility(
-                visible = isSettingsOpen && !isSecurityPrivacyOpen && !isInPipMode,
+                visible = isSettingsOpen && !isSecurityPrivacyOpen && !isHistoryOpen && !isDownloadsOpen && !isBookmarksOpen && !isInPipMode,
                 enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
                     slideInHorizontally(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 4 },
                 exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)) +
@@ -746,14 +864,16 @@ fun BrowserScreen(
                     preferences = workspaceState.preferences,
                     shieldState = workspaceState.shieldState,
                     profileCount = workspaceState.profiles.size,
+                    historyCount = historyEntries.size,
+                    downloadsCount = downloadRecords.size,
                     onSelectSearchEngine = onSelectSearchEngine,
                     onSelectAppThemeMode = onSelectAppThemeMode,
                     onToggleDarkModeForWebsites = onToggleDarkModeForWebsites,
                     onToggleUseWebsiteDarkTheme = onToggleUseWebsiteDarkTheme,
+                    onChangeWebDarkIntensity = onChangeWebDarkIntensity,
                     onChangeWebDarkBrightness = onChangeWebDarkBrightness,
                     onSelectHomeGradientPreset = onSelectHomeGradientPreset,
                     onSelectGlassIntensity = onSelectGlassIntensity,
-                    onToggleColorfulTabAccents = onToggleColorfulTabAccents,
                     onSelectMotionStyle = onSelectMotionStyle,
                     onToggleHaptics = onToggleHaptics,
                     onToggleVideoAssistant = onToggleVideoAssistant,
@@ -766,9 +886,12 @@ fun BrowserScreen(
                     onChangeDesktopDefaultScale = onChangeDesktopDefaultScale,
                     onToggleBlockPopups = onToggleBlockPopups,
                     onToggleEnableJavaScript = onToggleEnableJavaScript,
-                    onClearBrowsingData = onClearBrowsingData,
+                    onInspectClearData = onInspectClearData,
+                    onClearSelectedBrowsingData = onClearSelectedBrowsingData,
                     onOpenManageProfiles = { isManageProfilesDialogOpen = true },
                     onOpenBookmarks = { isBookmarksOpen = true },
+                    onOpenHistory = { isHistoryOpen = true },
+                    onOpenDownloads = { isDownloadsOpen = true },
                     onCheckForUpdates = onCheckUpdate,
                     onClose = { isSettingsOpen = false },
                 )
@@ -823,9 +946,48 @@ fun BrowserScreen(
                 )
             }
 
+            // History Overlay
+            AnimatedVisibility(
+                visible = isHistoryOpen && !isInPipMode,
+                enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                    slideInVertically(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 6 },
+                exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                    slideOutVertically(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 6 },
+            ) {
+                HistoryScreen(
+                    entries = historyEntries,
+                    onOpenEntry = { entry ->
+                        isHistoryOpen = false
+                        isSettingsOpen = false
+                        isTabOverviewOpen = false
+                        onOpenHistoryEntry(entry)
+                    },
+                    onDeleteEntry = onDeleteHistoryEntry,
+                    onClearAll = onClearAllHistory,
+                    onClose = { isHistoryOpen = false },
+                )
+            }
+
+            // Downloads Overlay
+            AnimatedVisibility(
+                visible = isDownloadsOpen && !isInPipMode,
+                enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                    slideInVertically(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 6 },
+                exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                    slideOutVertically(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 6 },
+            ) {
+                DownloadsScreen(
+                    records = downloadRecords,
+                    onRefreshStatuses = onRefreshDownloads,
+                    onOpenDownload = onOpenDownload,
+                    onDeleteDownload = onDeleteDownload,
+                    onClose = { isDownloadsOpen = false },
+                )
+            }
+
             // Anchored Profile Switcher Popover
             ProfileSwitcherPopover(
-                visible = isTabOverviewOpen && !isSettingsOpen && !isSecurityPrivacyOpen && !isBookmarksOpen && isProfileSwitcherOpen && !isInPipMode,
+                visible = isTabOverviewOpen && !isSettingsOpen && !isSecurityPrivacyOpen && !isBookmarksOpen && !isHistoryOpen && !isDownloadsOpen && isProfileSwitcherOpen && !isInPipMode,
                 profiles = workspaceState.profiles,
                 activeProfileId = workspaceState.activeProfileId,
                 profileTabCounts = profileTabCounts,
@@ -841,11 +1003,20 @@ fun BrowserScreen(
             MoreActionsMenu(
                 visible = isMoreMenuOpen && !isInPipMode,
                 activeTab = activeTab,
+                isBookmarked = workspaceState.isActiveTabBookmarked,
                 totalSpaceTabs = workspaceState.currentSpaceTabs.size,
                 shieldState = workspaceState.shieldState,
                 onDismiss = { isMoreMenuOpen = false },
+                onToggleBookmark = { onToggleBookmark() },
                 onToggleSiteShield = onToggleSiteShield,
                 onOpenBookmarks = { isBookmarksOpen = true },
+                onOpenHistory = { isHistoryOpen = true },
+                onOpenDownloads = { isDownloadsOpen = true },
+                onOpenFindInPage = {
+                    if (activeTab != null && !activeTab.isHomeScreen) {
+                        isFindInPageOpen = true
+                    }
+                },
                 onOpenAllTabs = { openTabOverview() },
                 onNewTab = {
                     onCreateNewTab()
@@ -861,6 +1032,22 @@ fun BrowserScreen(
                 onOpenSecurityHub = { isSecurityPrivacyOpen = true },
                 onOpenSettings = { isSettingsOpen = true },
             )
+
+            // Long-press Link / Image Context Sheet
+            if (pendingContextMenu != null && !isInPipMode) {
+                LinkContextMenuSheet(
+                    menu = pendingContextMenu,
+                    onOpenNewTab = { targetUrl ->
+                        onOpenNewForegroundTab(targetUrl)
+                        bottomBarMode = BottomBarMode.EXPANDED_BAR
+                    },
+                    onOpenBackgroundTab = onOpenBackgroundTab,
+                    onCopyUrl = onCopyUrl,
+                    onDownloadUrl = onDownloadUrl,
+                    onShareUrl = onSharePage,
+                    onDismiss = onDismissContextMenu,
+                )
+            }
 
             if (isCreateProfileDialogOpen) {
                 CreateProfileDialog(
@@ -1013,7 +1200,7 @@ private fun CarouselTabCardPage(
                         .statusBarsPadding(),
                 )
             } else {
-            val accent = if (isPrivateMode) palette.privateAccent else Color(activeProfile.accentTint)
+            val accent = if (isPrivateMode) palette.privateAccent else palette.accent
             Column(
                 modifier = Modifier
                     .fillMaxSize()

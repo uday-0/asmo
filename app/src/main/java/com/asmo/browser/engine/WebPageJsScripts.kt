@@ -1,6 +1,18 @@
 package com.asmo.browser.engine
 
 import com.asmo.browser.config.AppConfig
+import com.asmo.browser.config.PureJson
+import kotlin.math.roundToInt
+
+data class ForceDarkPalette(
+    val pageBgHex: String,
+    val cardBgHex: String,
+    val inputBgHex: String,
+    val primaryTextHex: String,
+    val secondaryTextHex: String,
+    val borderRgba: String,
+    val linkHex: String,
+)
 
 object WebPageJsScripts {
     fun buildPageScaleCall(
@@ -45,78 +57,80 @@ object WebPageJsScripts {
                 var root = document.documentElement;
                 if (root) {
                   root.style.setProperty('--asmo-bottom-bar-height', '${lift}px');
+                  root.style.setProperty('--asmo-bottom-offset', '${lift}px');
                 }
-                window.__asmoFooterLiftPx = $lift;
-                window.__asmoFooterScrollPadPx = $pad;
+                var styleId = 'asmo-footer-lift-style';
+                if (!document.getElementById(styleId)) {
+                  var st = document.createElement('style');
+                  st.id = styleId;
+                  st.textContent =
+                    '.asmo-lifted-footer { ' +
+                    '  transform: translateY(calc(-1 * var(--asmo-bottom-offset, 0px))) !important; ' +
+                    '  transition: transform 210ms cubic-bezier(0.22, 1, 0.36, 1) !important; ' +
+                    '}';
+                  (document.head || document.documentElement).appendChild(st);
+                }
 
-                function applyLiftPass() {
-                  var liftPx = window.__asmoFooterLiftPx || 0;
-                  var scrollPad = window.__asmoFooterScrollPadPx || 0;
-
-                  if (document.body) {
-                    if (document.body.dataset.asmoOrigPadBottom === undefined) {
-                      document.body.dataset.asmoOrigPadBottom = document.body.style.paddingBottom || '';
-                    }
+                function scanBottomBars() {
+                  if (document.body && !document.body.dataset.asmoAppliedPad) {
                     var basePad = parseFloat(window.getComputedStyle(document.body).paddingBottom) || 0;
-                    if (document.body.dataset.asmoAppliedPad === '1' || basePad < scrollPad) {
-                      document.body.style.paddingBottom = scrollPad + 'px';
+                    if (basePad < $pad) {
+                      document.body.dataset.asmoOrigPadBottom = document.body.style.paddingBottom || '';
+                      document.body.style.paddingBottom = '${pad}px';
                       document.body.dataset.asmoAppliedPad = '1';
                     }
                   }
-
                   var vh = window.innerHeight || 0;
                   var vw = window.innerWidth || 0;
                   if (vh <= 0 || vw <= 0) return;
 
-                  var candidates = document.querySelectorAll('ytm-pivot-bar-renderer, footer, nav, [role="navigation"], [style*="fixed"], [style*="sticky"], body > div, body > section');
-                  var seen = [];
-                  for (var i = 0; i < candidates.length && i < 160; i++) {
+                  var candidates = document.querySelectorAll(
+                    'ytm-pivot-bar-renderer, footer, nav, [role="navigation"], [style*="fixed"], [style*="sticky"]'
+                  );
+                  for (var i = 0; i < candidates.length && i < 80; i++) {
                     var el = candidates[i];
-                    if (!el || el.nodeType !== 1) continue;
-                    var cs = window.getComputedStyle(el);
-                    if (!cs) continue;
+                    if (!el || el.nodeType !== 1 || el.classList.contains('asmo-lifted-footer')) continue;
                     var isPivot = el.tagName === 'YTM-PIVOT-BAR-RENDERER';
-                    if (!isPivot && cs.position !== 'fixed' && cs.position !== 'sticky') continue;
-
+                    if (!isPivot) {
+                      var cs = window.getComputedStyle(el);
+                      if (!cs || (cs.position !== 'fixed' && cs.position !== 'sticky')) continue;
+                    }
                     var rect = el.getBoundingClientRect();
                     if (rect.width <= 0 || rect.height <= 0) continue;
                     if (rect.height > 96 || rect.width < vw * 0.60) continue;
-
-                    var prevApplied = parseFloat(el.dataset.asmoCurrentLift || '0') || 0;
-                    var unliftedBottom = rect.bottom + prevApplied;
-                    if (vh - unliftedBottom > 26 && !isPivot) continue;
-
-                    if (el.dataset.asmoOrigTransform === undefined) {
-                      el.dataset.asmoOrigTransform = el.style.transform || '';
-                      el.dataset.asmoOrigTransition = el.style.transition || '';
-                    }
-                    el.style.transition = (el.dataset.asmoOrigTransition ? el.dataset.asmoOrigTransition + ', ' : '') + 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1)';
-                    var baseTf = el.dataset.asmoOrigTransform && el.dataset.asmoOrigTransform !== 'none'
-                      ? el.dataset.asmoOrigTransform + ' ' : '';
-                    el.style.transform = baseTf + 'translateY(-' + liftPx + 'px)';
-                    el.dataset.asmoCurrentLift = String(liftPx);
-                    seen.push(el);
+                    if (vh - rect.bottom > 28 && !isPivot) continue;
+                    el.classList.add('asmo-lifted-footer');
                   }
                 }
 
-                if (!window.__asmoFooterLiftInstalled) {
-                  window.__asmoFooterLiftInstalled = true;
-                  var scheduled = false;
-                  var schedulePass = function() {
-                    if (scheduled) return;
-                    scheduled = true;
-                    window.requestAnimationFrame(function() {
-                      scheduled = false;
-                      applyLiftPass();
-                    });
-                  };
-                  window.addEventListener('resize', schedulePass, { passive: true });
-                  if (typeof MutationObserver === 'function' && (document.body || document.documentElement)) {
-                    var obs = new MutationObserver(schedulePass);
-                    obs.observe(document.body || document.documentElement, { childList: true, subtree: true });
-                  }
+                if (!window.__asmoFooterResizeBound) {
+                  window.__asmoFooterResizeBound = true;
+                  var resizeTimer = 0;
+                  window.addEventListener('resize', function() {
+                    if (resizeTimer) clearTimeout(resizeTimer);
+                    resizeTimer = setTimeout(scanBottomBars, 160);
+                  }, { passive: true });
                 }
-                applyLiftPass();
+                scanBottomBars();
+              } catch (_e) {}
+            })();
+        """.trimIndent()
+    }
+
+    fun buildUpdateFooterOffsetCall(barLiftCssPx: Int, scrollPaddingCssPx: Int): String {
+        val lift = barLiftCssPx.coerceIn(0, 260)
+        val pad = scrollPaddingCssPx.coerceIn(0, 260)
+        return """
+            (function() {
+              try {
+                var root = document.documentElement;
+                if (root) {
+                  root.style.setProperty('--asmo-bottom-bar-height', '${lift}px');
+                  root.style.setProperty('--asmo-bottom-offset', '${lift}px');
+                }
+                if (document.body && document.body.dataset.asmoAppliedPad === '1') {
+                  document.body.style.paddingBottom = '${pad}px';
+                }
               } catch (_e) {}
             })();
         """.trimIndent()
@@ -125,48 +139,106 @@ object WebPageJsScripts {
     val CLEAR_SMART_FOOTER_LIFT_CALL = """
         (function() {
           try {
-            window.__asmoFooterLiftPx = 0;
-            window.__asmoFooterScrollPadPx = 0;
             var root = document.documentElement;
             if (root) {
               root.style.removeProperty('--asmo-bottom-bar-height');
+              root.style.removeProperty('--asmo-bottom-offset');
             }
             if (document.body && document.body.dataset.asmoOrigPadBottom !== undefined) {
               document.body.style.paddingBottom = document.body.dataset.asmoOrigPadBottom;
               delete document.body.dataset.asmoOrigPadBottom;
               delete document.body.dataset.asmoAppliedPad;
             }
-            var lifted = document.querySelectorAll('[data-asmo-current-lift]');
-            for (var i = 0; i < lifted.length; i++) {
-              var el = lifted[i];
-              el.style.transform = el.dataset.asmoOrigTransform || '';
-              if (el.dataset.asmoOrigTransition !== undefined) {
-                el.style.transition = el.dataset.asmoOrigTransition;
-              }
-              delete el.dataset.asmoCurrentLift;
-              delete el.dataset.asmoOrigTransform;
-              delete el.dataset.asmoOrigTransition;
+            var lifted = document.getElementsByClassName('asmo-lifted-footer');
+            while (lifted && lifted.length > 0) {
+              lifted[0].classList.remove('asmo-lifted-footer');
             }
           } catch (_e) {}
         })();
     """.trimIndent()
 
+    fun computeForceDarkPalette(intensityPercent: Int): ForceDarkPalette {
+        val clamped = AppConfig.clampDarkIntensityPercent(intensityPercent)
+        val t = clamped / 100f
+
+        fun lerpRgb(r0: Int, g0: Int, b0: Int, r1: Int, g1: Int, b1: Int): String {
+            val r = (r0 + (r1 - r0) * t).roundToInt().coerceIn(0, 255)
+            val g = (g0 + (g1 - g0) * t).roundToInt().coerceIn(0, 255)
+            val b = (b0 + (b1 - b0) * t).roundToInt().coerceIn(0, 255)
+            return "#%02X%02X%02X".format(r, g, b)
+        }
+
+        val pageBg = if (t <= 0.7f) {
+            val sub = t / 0.7f
+            val r = (0x24 + (0x14 - 0x24) * sub).roundToInt()
+            val g = (0x28 + (0x16 - 0x28) * sub).roundToInt()
+            val b = (0x30 + (0x1B - 0x30) * sub).roundToInt()
+            "#%02X%02X%02X".format(r, g, b)
+        } else {
+            val sub = (t - 0.7f) / 0.3f
+            val r = (0x14 * (1f - sub)).roundToInt().coerceAtLeast(0)
+            val g = (0x16 * (1f - sub)).roundToInt().coerceAtLeast(0)
+            val b = (0x1B * (1f - sub)).roundToInt().coerceAtLeast(0)
+            "#%02X%02X%02X".format(r, g, b)
+        }
+
+        val cardBg = lerpRgb(0x2F, 0x34, 0x3F, 0x0E, 0x10, 0x14)
+        val inputBg = lerpRgb(0x26, 0x2A, 0x33, 0x16, 0x18, 0x1F)
+
+        return ForceDarkPalette(
+            pageBgHex = pageBg,
+            cardBgHex = cardBg,
+            inputBgHex = inputBg,
+            primaryTextHex = "#ECEFF4",
+            secondaryTextHex = "#AEB7C4",
+            borderRgba = "rgba(255,255,255,0.14)",
+            linkHex = "#8AB4F8",
+        )
+    }
+
     fun buildWebsiteDarkModeCall(
-        enabled: Boolean,
+        forceDarkEnabled: Boolean,
         respectSiteDarkTheme: Boolean,
-        brightnessPercent: Int,
+        intensityPercent: Int = AppConfig.DEFAULT_DARK_INTENSITY_PERCENT,
+        brightnessPercent: Int = AppConfig.DEFAULT_DARK_BRIGHTNESS_PERCENT,
     ): String {
         val clampedBrightness = AppConfig.clampDarkBrightnessPercent(brightnessPercent)
         val brightnessFloat = clampedBrightness / 100.0
-        val enabledStr = enabled.toString()
+        val forceStr = forceDarkEnabled.toString()
         val respectStr = respectSiteDarkTheme.toString()
+        val darkPalette = computeForceDarkPalette(intensityPercent)
+
+        val mediaDimCss = if (clampedBrightness < 100) {
+            "img, picture, video, [style*='background-image'] { filter: brightness($brightnessFloat) !important; } " +
+                "picture img, video img { filter: none !important; } "
+        } else {
+            ""
+        }
+
+        val semanticForceCss = PureJson.encode(
+            "html, body { color-scheme: dark !important; background-color: ${darkPalette.pageBgHex} !important; color: ${darkPalette.primaryTextHex} !important; } " +
+                "header, main, nav, section, article, aside, footer, form, table, thead, tbody, tfoot, tr, th, td, ul, ol, li, dl, dd, dt, fieldset, dialog, blockquote, " +
+                "[role='main'], [role='navigation'], [role='dialog'], [role='region'], " +
+                "body > div:not([style*='background-image']), main div:not([style*='background-image']), section div:not([style*='background-image']), article div:not([style*='background-image']) { " +
+                "background-color: ${darkPalette.cardBgHex} !important; color: ${darkPalette.primaryTextHex} !important; border-color: ${darkPalette.borderRgba} !important; } " +
+                "p, span:not([style*='background-image']), h1, h2, h3, h4, h5, h6, strong, b, em, i, small, label, caption { color: ${darkPalette.primaryTextHex} !important; } " +
+                "a, a span { color: ${darkPalette.linkHex} !important; } " +
+                "input, textarea, select, button, [role='button'] { background-color: ${darkPalette.inputBgHex} !important; color: ${darkPalette.primaryTextHex} !important; border-color: ${darkPalette.borderRgba} !important; } " +
+                "img, picture, video, canvas, svg, [role='img'], [style*='background-image'] { background-color: transparent !important; } " +
+                mediaDimCss,
+        )
+
+        val nativeDarkCss = PureJson.encode(
+            "html { color-scheme: dark !important; }" +
+                if (clampedBrightness < 100) " body { filter: brightness($brightnessFloat) !important; }" else "",
+        )
 
         return """
             (function() {
               try {
                 var styleId = 'asmo-dark-mode-style';
                 var existing = document.getElementById(styleId);
-                if (!$enabledStr) {
+                if (!$forceStr && !$respectStr) {
                   if (existing) existing.remove();
                   return;
                 }
@@ -197,20 +269,23 @@ object WebPageJsScripts {
                   }
                 }
 
+                if (!$forceStr) {
+                  if (!existing) {
+                    existing = document.createElement('style');
+                    existing.id = styleId;
+                    (document.head || document.documentElement).appendChild(existing);
+                  }
+                  existing.textContent = 'html { color-scheme: dark; }';
+                  return;
+                }
+
                 if (!existing) {
                   existing = document.createElement('style');
                   existing.id = styleId;
                   (document.head || document.documentElement).appendChild(existing);
                 }
 
-                if (alreadyDark) {
-                  existing.textContent = 'html { color-scheme: dark !important; filter: brightness($brightnessFloat) !important; }';
-                } else {
-                  existing.textContent =
-                    'html { color-scheme: dark !important; background-color: #111318 !important; filter: invert(0.92) hue-rotate(180deg) brightness($brightnessFloat) !important; } ' +
-                    'img, video, picture, canvas, svg, iframe, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; } ' +
-                    'picture img, svg *, video *, [style*="background-image"] img { filter: none !important; }';
-                }
+                existing.textContent = alreadyDark ? $nativeDarkCss : $semanticForceCss;
               } catch (_e) {}
             })();
         """.trimIndent()
@@ -235,6 +310,187 @@ object WebPageJsScripts {
             })();
         """.trimIndent()
     }
+
+    fun buildFindInPageCall(query: String, activeIndex: Int): String {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            return CLEAR_FIND_IN_PAGE_CALL
+        }
+        val quotedQuery = PureJson.encode(trimmed)
+        return """
+            (function() {
+              try {
+                var clearMarks = function() {
+                  var old = document.querySelectorAll('mark[data-asmo-find="1"]');
+                  for (var i = 0; i < old.length; i++) {
+                    var mk = old[i];
+                    var parent = mk.parentNode;
+                    if (parent) {
+                      parent.replaceChild(document.createTextNode(mk.textContent || ''), mk);
+                      parent.normalize();
+                    }
+                  }
+                };
+                clearMarks();
+                var q = $quotedQuery;
+                if (!q || !document.body) return '0:0';
+                var lowerQ = q.toLowerCase();
+                var qLen = q.length;
+                var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
+                var nodes = [];
+                var node;
+                while ((node = walker.nextNode())) {
+                  var p = node.parentElement;
+                  if (!p) continue;
+                  var tag = p.tagName;
+                  if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'MARK') continue;
+                  if ((node.nodeValue || '').toLowerCase().indexOf(lowerQ) !== -1) {
+                    nodes.push(node);
+                  }
+                }
+                var marks = [];
+                for (var ni = 0; ni < nodes.length && marks.length < 600; ni++) {
+                  var textNode = nodes[ni];
+                  var val = textNode.nodeValue || '';
+                  var lowVal = val.toLowerCase();
+                  var cursor = 0;
+                  var idx = lowVal.indexOf(lowerQ, cursor);
+                  if (idx === -1) continue;
+                  var frag = document.createDocumentFragment();
+                  while (idx !== -1 && marks.length < 600) {
+                    if (idx > cursor) {
+                      frag.appendChild(document.createTextNode(val.slice(cursor, idx)));
+                    }
+                    var mark = document.createElement('mark');
+                    mark.setAttribute('data-asmo-find', '1');
+                    mark.style.backgroundColor = '#FEF08A';
+                    mark.style.color = '#111111';
+                    mark.style.borderRadius = '3px';
+                    mark.style.padding = '0 1px';
+                    mark.textContent = val.slice(idx, idx + qLen);
+                    frag.appendChild(mark);
+                    marks.push(mark);
+                    cursor = idx + qLen;
+                    idx = lowVal.indexOf(lowerQ, cursor);
+                  }
+                  if (cursor < val.length) {
+                    frag.appendChild(document.createTextNode(val.slice(cursor)));
+                  }
+                  if (textNode.parentNode) {
+                    textNode.parentNode.replaceChild(frag, textNode);
+                  }
+                }
+                var total = marks.length;
+                if (total === 0) return '0:0';
+                var safeIdx = (($activeIndex % total) + total) % total;
+                var activeMark = marks[safeIdx];
+                if (activeMark) {
+                  activeMark.style.backgroundColor = '#F59E0B';
+                  activeMark.style.color = '#FFFFFF';
+                  activeMark.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+                return safeIdx + ':' + total;
+              } catch (_e) {
+                return '0:0';
+              }
+            })();
+        """.trimIndent()
+    }
+
+    val CLEAR_FIND_IN_PAGE_CALL = """
+        (function() {
+          try {
+            var old = document.querySelectorAll('mark[data-asmo-find="1"]');
+            for (var i = 0; i < old.length; i++) {
+              var mk = old[i];
+              var parent = mk.parentNode;
+              if (parent) {
+                parent.replaceChild(document.createTextNode(mk.textContent || ''), mk);
+                parent.normalize();
+              }
+            }
+          } catch (_e) {}
+          return '0:0';
+        })();
+    """.trimIndent()
+
+    val INSTALL_LONG_PRESS_LISTENER_JS = """
+        (function() {
+          if (window.__asmoLongPressInstalled) return;
+          window.__asmoLongPressInstalled = true;
+          window.__asmoPendingContextTarget = '';
+
+          var timerId = 0;
+          var startX = 0;
+          var startY = 0;
+
+          function clearPressTimer() {
+            if (timerId) {
+              clearTimeout(timerId);
+              timerId = 0;
+            }
+          }
+
+          document.addEventListener('touchstart', function(ev) {
+            clearPressTimer();
+            if (!ev.touches || ev.touches.length !== 1) return;
+            var touch = ev.touches[0];
+            startX = touch.clientX;
+            startY = touch.clientY;
+            var target = ev.target;
+            timerId = setTimeout(function() {
+              timerId = 0;
+              try {
+                var cur = target;
+                var imgUrl = '';
+                var linkUrl = '';
+                var linkText = '';
+                while (cur && cur !== document.body) {
+                  if (!imgUrl && cur.tagName === 'IMG') {
+                    imgUrl = cur.currentSrc || cur.src || '';
+                  }
+                  if (!linkUrl && cur.tagName === 'A' && cur.href) {
+                    linkUrl = cur.href;
+                    linkText = (cur.innerText || cur.title || '').trim();
+                  }
+                  if (linkUrl && imgUrl) break;
+                  cur = cur.parentElement;
+                }
+                if (linkUrl || imgUrl) {
+                  window.__asmoPendingContextTarget = JSON.stringify({
+                    linkUrl: linkUrl,
+                    imageUrl: imgUrl,
+                    linkText: linkText.slice(0, 120)
+                  });
+                }
+              } catch (_e) {}
+            }, 460);
+          }, { capture: true, passive: true });
+
+          document.addEventListener('touchmove', function(ev) {
+            if (!timerId || !ev.touches || ev.touches.length === 0) {
+              clearPressTimer();
+              return;
+            }
+            var t = ev.touches[0];
+            if (Math.abs(t.clientX - startX) > 12 || Math.abs(t.clientY - startY) > 12) {
+              clearPressTimer();
+            }
+          }, { capture: true, passive: true });
+
+          document.addEventListener('touchend', clearPressTimer, { capture: true, passive: true });
+          document.addEventListener('touchcancel', clearPressTimer, { capture: true, passive: true });
+          window.addEventListener('scroll', clearPressTimer, { passive: true });
+        })();
+    """.trimIndent()
+
+    val READ_LONG_PRESS_CONTEXT_CALL = """
+        (function() {
+          var val = window.__asmoPendingContextTarget || '';
+          window.__asmoPendingContextTarget = '';
+          return val;
+        })();
+    """.trimIndent()
 
     fun buildPrivacySignalsCall(
         gpcAndDntEnabled: Boolean,

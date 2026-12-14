@@ -69,6 +69,7 @@ import com.asmo.browser.ui.theme.LucentCapsule
 import com.asmo.browser.ui.theme.LucentCircleButton
 import com.asmo.browser.ui.theme.LucentDialogSurface
 import com.asmo.browser.ui.theme.LucentMotion
+import com.asmo.browser.ui.theme.LucentSettingsCardSurface
 import com.asmo.browser.ui.theme.rememberLucentHapticTrigger
 import kotlinx.coroutines.launch
 
@@ -103,7 +104,11 @@ fun SecurityPrivacyScreen(
     val headerFraction = headerController.expandFraction
     var showResetSecretConfirm by remember { mutableStateOf(false) }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(palette.settingsBackdrop),
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -475,13 +480,13 @@ private fun PrivacyDashboardCard(
                     DashboardStatTile(
                         label = "Ads Blocked",
                         value = adsBlocked,
-                        accent = activeAccent,
+                        accent = palette.primaryText,
                         modifier = Modifier.weight(1f),
                     )
                     DashboardStatTile(
                         label = "Trackers Stripped",
                         value = trackersStripped,
-                        accent = Color(0xFF28CD8A),
+                        accent = palette.primaryText,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -492,13 +497,13 @@ private fun PrivacyDashboardCard(
                     DashboardStatTile(
                         label = "Pop-ups & Redirects",
                         value = popupsBlocked,
-                        accent = Color(0xFFFF9F0A),
+                        accent = palette.primaryText,
                         modifier = Modifier.weight(1f),
                     )
                     DashboardStatTile(
                         label = "HTTPS Upgrades",
                         value = httpsUpgrades,
-                        accent = Color(0xFF5E5CE6),
+                        accent = palette.primaryText,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -773,7 +778,7 @@ fun SslConnectionWarningDialog(
                         fontFamily = GeistFontFamily,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp,
-                        color = Color.White,
+                        color = palette.onAccent,
                     )
                 }
 
@@ -934,7 +939,7 @@ fun ExternalAppPromptDialog(
                             fontFamily = GeistFontFamily,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp,
-                            color = Color.White,
+                            color = palette.onAccent,
                         )
                     }
                 }
@@ -1043,7 +1048,7 @@ private fun HubGroupCard(
             color = palette.secondaryText,
             modifier = Modifier.padding(start = 10.dp),
         )
-        LucentDialogSurface {
+        LucentSettingsCardSurface {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1141,7 +1146,7 @@ private fun HubSwitchRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
+                checkedThumbColor = if (activeAccent == palette.privateAccent) Color.White else palette.onAccent,
                 checkedTrackColor = activeAccent,
                 uncheckedThumbColor = palette.secondaryText,
                 uncheckedTrackColor = palette.subtleControlFill,

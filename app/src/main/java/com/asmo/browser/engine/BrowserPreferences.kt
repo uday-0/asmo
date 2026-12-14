@@ -163,6 +163,7 @@ data class BrowserPreferencesState(
     val appThemeMode: AppThemeMode = AppThemeMode.FOLLOW_SYSTEM,
     val darkModeForWebsites: Boolean = false,
     val useWebsiteDarkTheme: Boolean = true,
+    val webDarkIntensityPercent: Int = AppConfig.DEFAULT_DARK_INTENSITY_PERCENT,
     val webDarkBrightnessPercent: Int = AppConfig.DEFAULT_DARK_BRIGHTNESS_PERCENT,
     val pageTextSizePercent: Int = AppConfig.DEFAULT_TEXT_SIZE_PERCENT,
     val desktopDefaultScale: Int = AppConfig.DEFAULT_PAGE_SCALE_PERCENT,
@@ -172,7 +173,6 @@ data class BrowserPreferencesState(
     // Visuals & Motion
     val homeGradientPreset: HomeGradientPreset = HomeGradientPreset.LUMINOUS_PASTEL,
     val lucentGlassIntensity: LucentGlassIntensity = LucentGlassIntensity.BALANCED,
-    val colorfulTabAccents: Boolean = true,
     val fluidMotionStyle: FluidMotionStyle = FluidMotionStyle.BUBBLY,
     val hapticsEnabled: Boolean = true,
     // Secret Mode

@@ -16,6 +16,9 @@ class BrowserPreferencesStore(context: Context) {
             appThemeMode = AppThemeMode.fromWireKey(prefs.getString(KEY_APP_THEME_MODE, null)),
             darkModeForWebsites = prefs.getBoolean(KEY_DARK_MODE_WEBSITES, false),
             useWebsiteDarkTheme = prefs.getBoolean(KEY_USE_WEBSITE_DARK_THEME, true),
+            webDarkIntensityPercent = AppConfig.clampDarkIntensityPercent(
+                prefs.getInt(KEY_WEB_DARK_INTENSITY, AppConfig.DEFAULT_DARK_INTENSITY_PERCENT),
+            ),
             webDarkBrightnessPercent = AppConfig.clampDarkBrightnessPercent(
                 prefs.getInt(KEY_WEB_DARK_BRIGHTNESS, AppConfig.DEFAULT_DARK_BRIGHTNESS_PERCENT),
             ),
@@ -28,7 +31,6 @@ class BrowserPreferencesStore(context: Context) {
             bookmarks = loadBookmarks(),
             homeGradientPreset = HomeGradientPreset.fromWireKey(prefs.getString(KEY_HOME_GRADIENT_PRESET, null)),
             lucentGlassIntensity = LucentGlassIntensity.fromWireKey(prefs.getString(KEY_GLASS_INTENSITY, null)),
-            colorfulTabAccents = prefs.getBoolean(KEY_COLORFUL_TAB_ACCENTS, true),
             fluidMotionStyle = FluidMotionStyle.fromWireKey(prefs.getString(KEY_FLUID_MOTION_STYLE, null)),
             hapticsEnabled = prefs.getBoolean(KEY_HAPTICS_ENABLED, true),
             lockSecretMode = prefs.getBoolean(KEY_LOCK_SECRET_MODE, false),
@@ -71,6 +73,10 @@ class BrowserPreferencesStore(context: Context) {
         prefs.edit().putBoolean(KEY_USE_WEBSITE_DARK_THEME, enabled).apply()
     }
 
+    fun saveWebDarkIntensityPercent(percent: Int) {
+        prefs.edit().putInt(KEY_WEB_DARK_INTENSITY, AppConfig.clampDarkIntensityPercent(percent)).apply()
+    }
+
     fun saveWebDarkBrightnessPercent(percent: Int) {
         prefs.edit().putInt(KEY_WEB_DARK_BRIGHTNESS, AppConfig.clampDarkBrightnessPercent(percent)).apply()
     }
@@ -102,10 +108,6 @@ class BrowserPreferencesStore(context: Context) {
 
     fun saveLucentGlassIntensity(intensity: LucentGlassIntensity) {
         prefs.edit().putString(KEY_GLASS_INTENSITY, intensity.wireKey).apply()
-    }
-
-    fun saveColorfulTabAccents(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_COLORFUL_TAB_ACCENTS, enabled).apply()
     }
 
     fun saveFluidMotionStyle(style: FluidMotionStyle) {
@@ -288,6 +290,7 @@ class BrowserPreferencesStore(context: Context) {
         const val KEY_APP_THEME_MODE = "app_theme_mode"
         const val KEY_DARK_MODE_WEBSITES = "dark_mode_websites"
         const val KEY_USE_WEBSITE_DARK_THEME = "use_website_dark_theme"
+        const val KEY_WEB_DARK_INTENSITY = "web_dark_intensity"
         const val KEY_WEB_DARK_BRIGHTNESS = "web_dark_brightness"
         const val KEY_PAGE_TEXT_SIZE = "page_text_size"
         const val KEY_DESKTOP_DEFAULT_SCALE = "desktop_default_scale"
@@ -298,7 +301,6 @@ class BrowserPreferencesStore(context: Context) {
         // Phase 5 Visuals & Motion
         const val KEY_HOME_GRADIENT_PRESET = "home_gradient_preset"
         const val KEY_GLASS_INTENSITY = "lucent_glass_intensity"
-        const val KEY_COLORFUL_TAB_ACCENTS = "colorful_tab_accents"
         const val KEY_FLUID_MOTION_STYLE = "fluid_motion_style"
         const val KEY_HAPTICS_ENABLED = "haptics_enabled"
 

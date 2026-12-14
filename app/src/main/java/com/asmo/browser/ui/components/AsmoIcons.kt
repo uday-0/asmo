@@ -1009,6 +1009,127 @@ object AsmoIcons {
         }.build()
     }
 
+    val History: ImageVector by lazy {
+        strokeIcon("AsmoHistory") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4.5f, 12f)
+                arcToRelative(7.5f, 7.5f, 0f, true, false, 2.2f, -5.3f)
+                moveTo(4.5f, 5.2f)
+                verticalLineTo(9f)
+                horizontalLineTo(8.3f)
+                moveTo(12f, 8f)
+                verticalLineTo(12.2f)
+                lineTo(14.8f, 13.8f)
+            }
+        }
+    }
+
+    val Download: ImageVector by lazy {
+        strokeIcon("AsmoDownload") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 4.5f)
+                verticalLineTo(14.5f)
+                moveTo(8f, 10.8f)
+                lineTo(12f, 14.8f)
+                lineTo(16f, 10.8f)
+                moveTo(5f, 18.5f)
+                horizontalLineTo(19f)
+            }
+        }
+    }
+
+    val FindInPage: ImageVector by lazy {
+        strokeIcon("AsmoFindInPage") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(6.5f, 3.8f)
+                horizontalLineTo(13.8f)
+                lineTo(17.5f, 7.5f)
+                verticalLineTo(19.5f)
+                arcToRelative(1f, 1f, 0f, false, true, -1f, 1f)
+                horizontalLineTo(6.5f)
+                arcToRelative(1f, 1f, 0f, false, true, -1f, -1f)
+                verticalLineTo(4.8f)
+                arcToRelative(1f, 1f, 0f, false, true, 1f, -1f)
+                close()
+                moveTo(11f, 10.8f)
+                arcToRelative(2.6f, 2.6f, 0f, true, false, 0f, 5.2f)
+                arcToRelative(2.6f, 2.6f, 0f, true, false, 0f, -5.2f)
+                moveTo(13f, 15.4f)
+                lineTo(15.2f, 17.6f)
+            }
+        }
+    }
+
+    val OpenInNewTab: ImageVector by lazy {
+        strokeIcon("AsmoOpenInNewTab") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(9f, 5f)
+                horizontalLineTo(5.8f)
+                arcToRelative(1.3f, 1.3f, 0f, false, false, -1.3f, 1.3f)
+                verticalLineTo(18.2f)
+                arcToRelative(1.3f, 1.3f, 0f, false, false, 1.3f, 1.3f)
+                horizontalLineTo(17.7f)
+                arcToRelative(1.3f, 1.3f, 0f, false, false, 1.3f, -1.3f)
+                verticalLineTo(15f)
+                moveTo(13.5f, 4.5f)
+                horizontalLineTo(19.5f)
+                verticalLineTo(10.5f)
+                moveTo(19.2f, 4.8f)
+                lineTo(11f, 13f)
+            }
+        }
+    }
+
+    val CopyLink: ImageVector by lazy {
+        strokeIcon("AsmoCopyLink") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(9f, 9f)
+                horizontalLineTo(18.2f)
+                arcToRelative(1.3f, 1.3f, 0f, false, true, 1.3f, 1.3f)
+                verticalLineTo(18.7f)
+                arcToRelative(1.3f, 1.3f, 0f, false, true, -1.3f, 1.3f)
+                horizontalLineTo(9f)
+                arcToRelative(1.3f, 1.3f, 0f, false, true, -1.3f, -1.3f)
+                verticalLineTo(10.3f)
+                arcToRelative(1.3f, 1.3f, 0f, false, true, 1.3f, -1.3f)
+                close()
+                moveTo(15f, 6f)
+                verticalLineTo(5.3f)
+                arcToRelative(1.3f, 1.3f, 0f, false, false, -1.3f, -1.3f)
+                horizontalLineTo(5.8f)
+                arcToRelative(1.3f, 1.3f, 0f, false, false, -1.3f, 1.3f)
+                verticalLineTo(13.7f)
+                arcToRelative(1.3f, 1.3f, 0f, false, false, 1.3f, 1.3f)
+                horizontalLineTo(6.5f)
+            }
+        }
+    }
+
     fun profileVector(iconKey: ProfileIconKey): ImageVector = when (iconKey) {
         ProfileIconKey.PERSON -> ProfilePerson
         ProfileIconKey.BRIEFCASE -> ProfileBriefcase
@@ -1044,6 +1165,7 @@ fun ProfileBadgeIcon(
     iconSize: Dp = 15.dp,
     modifier: Modifier = Modifier,
 ) {
+    // Cohesive Monochrome Asmo neutral charcoal/slate badge for clean visual harmony.
     val baseColor = Color(accentTint)
     Box(
         modifier = modifier
@@ -1052,7 +1174,7 @@ fun ProfileBadgeIcon(
             .background(
                 Brush.linearGradient(
                     colors = listOf(
-                        baseColor.copy(alpha = 0.92f),
+                        baseColor.copy(alpha = 0.90f),
                         baseColor,
                     ),
                 ),
