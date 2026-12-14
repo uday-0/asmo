@@ -47,6 +47,11 @@ class BrowserPreferencesStore(context: Context) {
             clearDataOnExit = prefs.getBoolean(KEY_CLEAR_DATA_ON_EXIT, false),
             privacyStats = loadPrivacyStats(),
             videoAssistantEnabled = prefs.getBoolean(KEY_VIDEO_ASSISTANT_ENABLED, true),
+            batterySaverMode = prefs.getBoolean(KEY_BATTERY_SAVER_MODE, false),
+            tabHibernationPolicy = TabHibernationPolicy.fromWireKey(
+                prefs.getString(KEY_TAB_HIBERNATION_POLICY, null),
+            ),
+            lightweightAdBlockMode = prefs.getBoolean(KEY_LIGHTWEIGHT_ADBLOCK_MODE, false),
         )
     }
 
@@ -160,6 +165,18 @@ class BrowserPreferencesStore(context: Context) {
 
     fun saveVideoAssistantEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_VIDEO_ASSISTANT_ENABLED, enabled).apply()
+    }
+
+    fun saveBatterySaverMode(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BATTERY_SAVER_MODE, enabled).apply()
+    }
+
+    fun saveTabHibernationPolicy(policy: TabHibernationPolicy) {
+        prefs.edit().putString(KEY_TAB_HIBERNATION_POLICY, policy.wireKey).apply()
+    }
+
+    fun saveLightweightAdBlockMode(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LIGHTWEIGHT_ADBLOCK_MODE, enabled).apply()
     }
 
     fun incrementPrivacyCounters(
@@ -324,5 +341,10 @@ class BrowserPreferencesStore(context: Context) {
 
         // Phase 5 Useful Features
         const val KEY_VIDEO_ASSISTANT_ENABLED = "video_assistant_enabled"
+
+        // Phase 7 Performance & Battery
+        const val KEY_BATTERY_SAVER_MODE = "battery_saver_mode"
+        const val KEY_TAB_HIBERNATION_POLICY = "tab_hibernation_policy"
+        const val KEY_LIGHTWEIGHT_ADBLOCK_MODE = "lightweight_adblock_mode"
     }
 }

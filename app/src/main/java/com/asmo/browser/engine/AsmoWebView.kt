@@ -36,11 +36,16 @@ class AsmoWebView : WPEView {
 
     var onScrollDirectionChanged: ((WebScrollDirection) -> Unit)? = null
     var onPageAtTopChanged: ((Boolean) -> Unit)? = null
+    var onScrollYChanged: ((Int) -> Unit)? = null
     var onScrollIdle: (() -> Unit)? = null
     var onLongPressWindowReached: (() -> Unit)? = null
 
     var isPageAtTop: Boolean = true
         private set
+    var lastScrollY: Int = 0
+        private set
+    val isActivelyScrolling: Boolean
+        get() = isScrollTrackingActive || isPinching || isZoomPanning
 
     private var activeInputState: WebInputState = WebInputState()
     private var activeInputConnection: AsmoInputConnection? = null
@@ -340,6 +345,7 @@ class AsmoWebView : WPEView {
         cachedSurfaceView = null
         onScrollDirectionChanged = null
         onPageAtTopChanged = null
+        onScrollYChanged = null
         onScrollIdle = null
         onLongPressWindowReached = null
         mainHandler.removeCallbacks(delayedScrollIdle)
@@ -671,6 +677,13 @@ class AsmoWebView : WPEView {
             if (parts.size < 2) return@safeEvaluateJavascript
             val seq = parts[1].toIntOrNull() ?: return@safeEvaluateJavascript
             val atTop = parts.getOrNull(2) == "1"
+            val scrollY = parts.getOrNull(3)?.toIntOrNull()?.coerceAtLeast(0) ?: lastScrollY
+            if (scrollY != lastScrollY) {
+                lastScrollY = scrollY
+                runOnMainThread {
+                    onScrollYChanged?.invoke(scrollY)
+                }
+            }
             if (atTop != isPageAtTop) {
                 isPageAtTop = atTop
                 runOnMainThread {

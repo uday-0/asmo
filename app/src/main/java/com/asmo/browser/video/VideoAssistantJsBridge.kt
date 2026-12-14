@@ -1,6 +1,9 @@
 package com.asmo.browser.video
 
 object VideoAssistantJsBridge {
+    const val PAUSE_ALL_MEDIA_JS =
+        "(function(){try{var m=document.querySelectorAll('video,audio');for(var i=0;i<m.length;i++){if(!m[i].paused&&!m[i].ended)m[i].pause();}}catch(_e){}})()"
+
     val INSTALL_VIDEO_EVENTS_JS = """
         (function() {
           try {

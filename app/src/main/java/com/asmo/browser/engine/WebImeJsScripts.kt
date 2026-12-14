@@ -398,7 +398,8 @@ object WebImeJsScripts {
             if (!raw || (raw.tagName !== 'INPUT' && raw.tagName !== 'TEXTAREA' && !raw.isContentEditable && !raw.shadowRoot)) return;
             var target = resolveDeepActiveElement(raw);
             if (!isSearchInputForEnter(target)) return;
-            if (typeof target.value === 'string' && /[\r\n]/.test(target.value)) {
+            if (typeof target.value === 'string' &&
+                (target.value.indexOf('\n') !== -1 || target.value.indexOf('\r') !== -1)) {
               target.value = target.value.replace(/[\r\n]+/g, '');
               triggerSubmitOnce(target);
             }

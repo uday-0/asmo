@@ -1,5 +1,6 @@
 package com.asmo.browser.ui
 
+import android.view.Gravity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -7,7 +8,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,9 +53,11 @@ import com.asmo.browser.engine.UrlResolver
 import com.asmo.browser.ui.components.AsmoIcons
 import com.asmo.browser.ui.components.ProfileBadgeIcon
 import com.asmo.browser.ui.theme.GeistFontFamily
+import com.asmo.browser.ui.theme.LocalLucentHardwareBlurEnabled
 import com.asmo.browser.ui.theme.LocalLucentPalette
 import com.asmo.browser.ui.theme.LocalLucentPrivateMode
 import com.asmo.browser.ui.theme.LocalLucentVisualConfig
+import com.asmo.browser.ui.theme.LucentBlurredDialog
 import com.asmo.browser.ui.theme.LucentCapsule
 import com.asmo.browser.ui.theme.LucentDialogSurface
 import com.asmo.browser.ui.theme.LucentMotion
@@ -78,7 +81,10 @@ fun LinkContextMenuSheet(
     val palette = LocalLucentPalette.current
     val isPrivateMode = LocalLucentPrivateMode.current
     val visualConfig = LocalLucentVisualConfig.current
+    val hwBlurActive = LocalLucentHardwareBlurEnabled.current
     val haptics = rememberLucentHapticTrigger()
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val sheetWidth = (screenWidthDp.dp - 36.dp).coerceIn(280.dp, 390.dp)
     val linkUrl = menu.linkUrl
     val imageUrl = menu.imageUrl
     val headerUrl = linkUrl ?: imageUrl.orEmpty()
@@ -88,35 +94,26 @@ fun LinkContextMenuSheet(
     }
     var expandProfilesList by remember(menu) { mutableStateOf(false) }
 
-    val sheetFill = palette.urlCapsuleFill(isPrivateMode, elevated = true)
+    val sheetFill = palette.adaptiveUrlCapsuleFill(isPrivateMode, elevated = true, hardwareBlurActive = hwBlurActive)
     val sheetBorder = palette.urlCapsuleBorder(isPrivateMode)
     val primaryInk = palette.urlBarPrimaryInk
     val secondaryInk = palette.urlBarSecondaryInk
     val dividerInk = palette.urlBarDivider
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(palette.popoverScrim)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            )
-            .navigationBarsPadding()
-            .padding(horizontal = 18.dp, vertical = 20.dp),
-        contentAlignment = Alignment.BottomCenter,
+    LucentBlurredDialog(
+        onDismissRequest = onDismiss,
+        cornerRadiusDp = 28.dp,
+        gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+        yOffsetDp = 16.dp,
+        useBlurBehind = true,
+        dimAmount = 0.28f,
     ) {
         LucentDialogSurface(
             fillColorOverride = sheetFill,
             borderColorOverride = sheetBorder,
-            modifier = Modifier
-                .widthIn(max = 390.dp)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                ),
+            modifier = modifier
+                .width(sheetWidth)
+                .heightIn(max = 560.dp),
         ) {
             Column(
                 modifier = Modifier

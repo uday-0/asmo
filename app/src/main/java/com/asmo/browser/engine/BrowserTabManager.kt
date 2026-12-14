@@ -50,6 +50,7 @@ class BrowserTabManager(
     private val downloadsRepository = DownloadsRepository(appContext)
     private val sessionStore = SessionStore(appContext)
     private val sessions = mutableMapOf<String, TabSession>()
+    private val mruTabOrder = mutableListOf<String>()
     private var sharedWpeContext: WPEContext? = null
 
     private val _workspaceState = MutableStateFlow(BrowserWorkspaceState())
@@ -161,6 +162,7 @@ class BrowserTabManager(
 
     fun getOrCreateWebView(tabId: String, activityContext: Context): AsmoWebView? {
         val session = sessions[tabId] ?: return null
+        touchMruTab(tabId)
         val existing = session.webView
         if (existing != null) {
             return existing
@@ -174,7 +176,13 @@ class BrowserTabManager(
             reapplyShield = false,
         )
         session.controller.attach(created)
+        enforceHibernationPool()
         return created
+    }
+
+    fun getActiveWebView(): AsmoWebView? {
+        val activeId = _workspaceState.value.activeTabId ?: return null
+        return sessions[activeId]?.webView
     }
 
     fun getRetainedWebViews(): List<Pair<String, AsmoWebView>> {
@@ -485,12 +493,26 @@ class BrowserTabManager(
         _workspaceState.update { it.copy(isSecretLocked = false) }
     }
 
-    fun onAppBackgrounded() {
+    fun onAppBackgrounded(inPipMode: Boolean = false) {
         saveSessionNow()
         val state = _workspaceState.value
         if (state.preferences.lockSecretMode && state.preferences.autoLockSecretOnLeave) {
             _workspaceState.update { it.copy(isSecretLocked = true) }
         }
+        if (!inPipMode) {
+            sessions.values.forEach { session ->
+                if (session.webView != null) {
+                    session.controller.pauseMediaAndPolling()
+                }
+            }
+            if (state.preferences.batterySaverMode) {
+                enforceHibernationPool()
+            }
+        }
+    }
+
+    fun onAppForegrounded() {
+        activeController()?.resumePollingIfActive()
     }
 
     fun setAutoLockSecretOnLeave(enabled: Boolean) {
@@ -627,6 +649,29 @@ class BrowserTabManager(
         broadcastRuntimePolicy(reapplyShield = false)
     }
 
+    // Performance & Battery Controls
+    fun setBatterySaverMode(enabled: Boolean) {
+        if (_workspaceState.value.preferences.batterySaverMode == enabled) return
+        preferencesStore.saveBatterySaverMode(enabled)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(batterySaverMode = enabled)) }
+        broadcastRuntimePolicy(reapplyShield = false)
+        enforceHibernationPool()
+    }
+
+    fun setTabHibernationPolicy(policy: TabHibernationPolicy) {
+        if (_workspaceState.value.preferences.tabHibernationPolicy == policy) return
+        preferencesStore.saveTabHibernationPolicy(policy)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(tabHibernationPolicy = policy)) }
+        enforceHibernationPool()
+    }
+
+    fun setLightweightAdBlockMode(enabled: Boolean) {
+        if (_workspaceState.value.preferences.lightweightAdBlockMode == enabled) return
+        preferencesStore.saveLightweightAdBlockMode(enabled)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(lightweightAdBlockMode = enabled)) }
+        broadcastRuntimePolicy(reapplyShield = true)
+    }
+
     fun videoTogglePlay() = activeController()?.videoTogglePlay() ?: Unit
     fun videoSeekBy(deltaSec: Float) = activeController()?.videoSeekBy(deltaSec) ?: Unit
     fun videoSeekTo(targetSec: Float) = activeController()?.videoSeekTo(targetSec) ?: Unit
@@ -748,7 +793,7 @@ class BrowserTabManager(
     fun openUrlInProfileTab(profileId: String, url: String): String? {
         val current = _workspaceState.value
         if (current.profiles.none { it.id == profileId }) return null
-        captureActiveTabPreview()
+        captureActiveTabPreview(onComplete = { enforceHibernationPool() })
         profileStore.saveActiveProfileId(profileId)
         val newTab = buildTabRecord(
             id = newTabId(),
@@ -832,7 +877,8 @@ class BrowserTabManager(
                 ?: current.activeProfileId
         }
 
-        captureActiveTabPreview()
+        touchMruTab(tabId)
+        captureActiveTabPreview(onComplete = { enforceHibernationPool() })
 
         _workspaceState.update { state ->
             if (isPrivateTarget) {
@@ -872,7 +918,7 @@ class BrowserTabManager(
         switchToNew: Boolean = true,
     ): String {
         if (switchToNew) {
-            captureActiveTabPreview()
+            captureActiveTabPreview(onComplete = { enforceHibernationPool() })
         }
 
         val currentProfileId = _workspaceState.value.activeProfileId
@@ -881,6 +927,7 @@ class BrowserTabManager(
             url = initialUrl,
             isPrivate = isPrivate,
         )
+        touchMruTab(newTab.id)
         createSession(
             tab = newTab,
             profileId = if (isPrivate) null else currentProfileId,
@@ -1021,7 +1068,7 @@ class BrowserTabManager(
 
     fun setPrivateMode(enabled: Boolean) {
         if (_workspaceState.value.isPrivateMode == enabled) return
-        captureActiveTabPreview()
+        captureActiveTabPreview(onComplete = { enforceHibernationPool() })
         val wasPrivate = _workspaceState.value.isPrivateMode
         _workspaceState.update { current ->
             if (!enabled) {
@@ -1069,7 +1116,7 @@ class BrowserTabManager(
         val current = _workspaceState.value
         if (current.profiles.none { it.id == profileId }) return
 
-        captureActiveTabPreview()
+        captureActiveTabPreview(onComplete = { enforceHibernationPool() })
         profileStore.saveActiveProfileId(profileId)
 
         val existingTabs = current.profileTabs[profileId].orEmpty()
@@ -1201,7 +1248,43 @@ class BrowserTabManager(
             blockAutoRedirects = prefs.blockAutoRedirects,
             askBeforeExternalApps = prefs.askBeforeExternalApps,
             videoAssistantEnabled = prefs.videoAssistantEnabled,
+            batterySaverMode = prefs.batterySaverMode,
+            lightweightAdBlockMode = prefs.lightweightAdBlockMode,
         )
+    }
+
+    private fun touchMruTab(tabId: String) {
+        mruTabOrder.remove(tabId)
+        mruTabOrder.add(0, tabId)
+    }
+
+    private fun enforceHibernationPool() {
+        val state = _workspaceState.value
+        val activeId = state.activeTabId
+        val warmTabIds = sessions.entries.mapNotNull { (id, s) -> if (s.webView != null) id else null }.toSet()
+        if (warmTabIds.isEmpty()) return
+
+        val protectedIds = buildSet {
+            if (activeId != null && _activeVideoState.value.isFullscreen) {
+                add(activeId)
+            }
+        }
+        val maxWarm = TabHibernationPool.effectiveMaxWarmViews(
+            policy = state.preferences.tabHibernationPolicy,
+            batterySaverMode = state.preferences.batterySaverMode,
+        )
+        val evictIds = TabHibernationPool.selectTabsToHibernate(
+            mruOrder = mruTabOrder,
+            warmTabIds = warmTabIds,
+            activeTabId = activeId,
+            protectedTabIds = protectedIds,
+            maxWarmViews = maxWarm,
+        )
+        evictIds.forEach { evictId ->
+            val session = sessions[evictId] ?: return@forEach
+            session.controller.hibernateView()
+            session.webView = null
+        }
     }
 
     private fun broadcastRuntimePolicy(reapplyShield: Boolean) {
@@ -1348,6 +1431,7 @@ class BrowserTabManager(
     }
 
     private fun destroySession(tabId: String) {
+        mruTabOrder.remove(tabId)
         val session = sessions.remove(tabId) ?: return
         session.observerJob?.cancel()
         session.controller.destroy()
@@ -1380,6 +1464,7 @@ class BrowserTabManager(
                 pageScalePercent = browserState.pageScalePercent,
                 isHomeScreen = browserState.isHomeScreen,
                 isAtTop = browserState.isAtTop,
+                savedScrollY = browserState.scrollY,
                 scrollDirection = browserState.scrollDirection,
                 scrollEventSeq = browserState.scrollEventSeq,
                 blockedAdsCount = browserState.blockedAdsCount,

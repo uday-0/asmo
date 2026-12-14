@@ -39,9 +39,10 @@ object AsmoShieldInjector {
 
         val matchedCssSelectors = buildList {
             compiled.genericCosmeticSelectors.forEach { sel ->
-                // Avoid expensive :has(...) or universal * selectors that choke large shadow trees
+                // Avoid expensive :has(...), universal *, or attribute-contains *= selectors that choke large shadow trees
                 if (sel !in compiled.cosmeticExceptions &&
                     !sel.contains('*') &&
+                    !sel.contains("*=") &&
                     !sel.contains(":has(")
                 ) {
                     add(sel)
@@ -126,6 +127,7 @@ object AsmoShieldInjector {
         isSitePaused: Boolean,
         blockPopups: Boolean,
         strictAntiTracking: Boolean = false,
+        lightweightMode: Boolean = false,
     ): String {
         val policy = buildHostPolicy(
             pageHost = pageHost,
@@ -144,6 +146,10 @@ object AsmoShieldInjector {
                 "{display:none!important;visibility:hidden!important;height:0!important;min-height:0!important;pointer-events:none!important;}"
         } else {
             ""
+        }
+
+        if (lightweightMode) {
+            return buildLightweightCssAndPopupJs(cssText = cssText, blockPopups = blockPopups)
         }
 
         val blockedMapJs = encodeStringSetObject(policy.blockedDomains)
@@ -321,13 +327,20 @@ object AsmoShieldInjector {
                       if (lower.indexOf(excSubs[e]) !== -1) return false;
                     }
                   }
-                  var host = extractHostFast(rawUrl);
-                  if (host) {
-                    if (hostInSet(host, cfg.exceptionSet)) return false;
-                    if (hostInSet(host, cfg.blockedSet)) return true;
-                  }
                   var subs = cfg.urlSubstrings;
-                  if (subs && subs.length > 0) {
+                  var hasSubs = subs && subs.length > 0;
+                  // Immediate bailout on relative same-origin URLs when no path substrings apply
+                  if (rawUrl.charCodeAt(0) === 47 && rawUrl.charCodeAt(1) !== 47) {
+                    if (!hasSubs) return false;
+                  } else {
+                    var host = extractHostFast(rawUrl);
+                    var curHost = (window.location && window.location.hostname ? window.location.hostname : '').toLowerCase();
+                    if (host && (!curHost || host !== curHost)) {
+                      if (hostInSet(host, cfg.exceptionSet)) return false;
+                      if (hostInSet(host, cfg.blockedSet)) return true;
+                    }
+                  }
+                  if (hasSubs) {
                     if (lower === null) lower = rawUrl.toLowerCase();
                     for (var u = 0; u < subs.length; u++) {
                       if (lower.indexOf(subs[u]) !== -1) return true;
@@ -402,34 +415,6 @@ object AsmoShieldInjector {
                     }
                     return origOpenWin ? origOpenWin.apply(this, arguments) : null;
                   };
-
-                  var origAppend = Element.prototype.appendChild;
-                  Element.prototype.appendChild = function(child) {
-                    if (child && (child.tagName === 'SCRIPT' || child.tagName === 'IFRAME')) {
-                      var src = child.src || (child.getAttribute && child.getAttribute('src')) || '';
-                      if (src && matchUrl(src)) {
-                        recordBlock();
-                        if (child.tagName === 'SCRIPT') child.type = 'javascript/blocked';
-                        child.removeAttribute('src');
-                        return child;
-                      }
-                    }
-                    return origAppend.call(this, child);
-                  };
-
-                  var origInsertBefore = Element.prototype.insertBefore;
-                  Element.prototype.insertBefore = function(newNode, refNode) {
-                    if (newNode && (newNode.tagName === 'SCRIPT' || newNode.tagName === 'IFRAME')) {
-                      var src = newNode.src || (newNode.getAttribute && newNode.getAttribute('src')) || '';
-                      if (src && matchUrl(src)) {
-                        recordBlock();
-                        if (newNode.tagName === 'SCRIPT') newNode.type = 'javascript/blocked';
-                        newNode.removeAttribute('src');
-                        return newNode;
-                      }
-                    }
-                    return origInsertBefore.call(this, newNode, refNode);
-                  };
                 }
 
                 // uBO-compatible scriptlets (installed cleanly once per document lifecycle)
@@ -486,6 +471,51 @@ object AsmoShieldInjector {
             if (d.isNotBlank()) map[d] = 1
         }
         return PureJson.encode(map)
+    }
+
+    private fun buildLightweightCssAndPopupJs(cssText: String, blockPopups: Boolean): String {
+        val quotedCss = PureJson.encode(cssText)
+        val allowPopups = (!blockPopups).toString()
+        return """
+            (function() {
+              try {
+                var cssText = $quotedCss;
+                var styleId = 'asmo-shield-css';
+                var existingStyle = document.getElementById(styleId);
+                if (cssText) {
+                  if (!existingStyle) {
+                    existingStyle = document.createElement('style');
+                    existingStyle.id = styleId;
+                    (document.head || document.documentElement).appendChild(existingStyle);
+                  }
+                  if (existingStyle.textContent !== cssText) {
+                    existingStyle.textContent = cssText;
+                  }
+                } else if (existingStyle) {
+                  existingStyle.remove();
+                }
+                if (window.__asmoShieldConfig) {
+                  window.__asmoShieldConfig.blockedSet = Object.create(null);
+                  window.__asmoShieldConfig.urlSubstrings = [];
+                  window.__asmoShieldConfig.allowPopups = $allowPopups;
+                } else if (!window.__asmoShieldPopupHookInstalled) {
+                  window.__asmoShieldPopupHookInstalled = true;
+                  var origOpen = window.open;
+                  window.__asmoShieldConfig = {
+                    blockedSet: Object.create(null),
+                    exceptionSet: Object.create(null),
+                    urlSubstrings: [],
+                    exceptionSubstrings: [],
+                    allowPopups: $allowPopups
+                  };
+                  window.open = function() {
+                    if (window.__asmoShieldConfig && !window.__asmoShieldConfig.allowPopups) return null;
+                    return origOpen ? origOpen.apply(this, arguments) : null;
+                  };
+                }
+              } catch (_e) {}
+            })();
+        """.trimIndent()
     }
 
     private fun buildDisabledOrPopupOnlyJs(blockPopups: Boolean): String {

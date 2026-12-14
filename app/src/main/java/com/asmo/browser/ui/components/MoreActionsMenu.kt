@@ -1,22 +1,15 @@
 package com.asmo.browser.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import android.view.Gravity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -27,12 +20,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.TextStyle
@@ -46,11 +37,11 @@ import com.asmo.browser.engine.UrlResolver
 import com.asmo.browser.shield.ShieldState
 import com.asmo.browser.ui.PageScaleStepperPill
 import com.asmo.browser.ui.theme.GeistFontFamily
+import com.asmo.browser.ui.theme.LocalLucentHardwareBlurEnabled
 import com.asmo.browser.ui.theme.LocalLucentPalette
 import com.asmo.browser.ui.theme.LocalLucentPrivateMode
-import com.asmo.browser.ui.theme.LocalLucentVisualConfig
+import com.asmo.browser.ui.theme.LucentBlurredDialog
 import com.asmo.browser.ui.theme.LucentDialogSurface
-import com.asmo.browser.ui.theme.LucentMotion
 import com.asmo.browser.ui.theme.rememberLucentHapticTrigger
 
 @Composable
@@ -78,10 +69,11 @@ fun MoreActionsMenu(
 ) {
     val palette = LocalLucentPalette.current
     val isPrivateMode = LocalLucentPrivateMode.current
-    val visualConfig = LocalLucentVisualConfig.current
+    val hwBlurActive = LocalLucentHardwareBlurEnabled.current
     val activeAccent = palette.activeAccent(isPrivateMode)
     val onActiveAccent = palette.onActiveAccent(isPrivateMode)
     val haptics = rememberLucentHapticTrigger()
+    if (!visible) return
     val isWebPage = activeTab != null && !activeTab.isHomeScreen && activeTab.url.isNotBlank()
     val currentScale = activeTab?.pageScalePercent ?: AppConfig.DEFAULT_PAGE_SCALE_PERCENT
     val activeHost = activeTab?.takeIf { !it.isHomeScreen && it.url.isNotBlank() }?.let {
@@ -90,51 +82,23 @@ fun MoreActionsMenu(
     val isSitePaused = activeHost != null && shieldState.isDomainPaused(activeHost)
     val isSiteShieldSwitchChecked = shieldState.enabled && !isSitePaused
 
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(LucentMotion.snappySpring()),
-        exit = fadeOut(LucentMotion.snappySpring()),
-        modifier = modifier.fillMaxSize(),
+    LucentBlurredDialog(
+        onDismissRequest = onDismiss,
+        cornerRadiusDp = 28.dp,
+        gravity = Gravity.BOTTOM or Gravity.END,
+        xOffsetDp = 16.dp,
+        yOffsetDp = 84.dp,
+        useBlurBehind = false,
+        dimAmount = 0.22f,
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(palette.popoverScrim)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                ),
-            contentAlignment = Alignment.BottomEnd,
+        LucentDialogSurface(
+            fillColorOverride = palette.adaptiveSurfaceFill(
+                isPrivate = isPrivateMode,
+                elevated = true,
+                hardwareBlurActive = hwBlurActive,
+            ),
+            modifier = modifier.widthIn(min = 286.dp, max = 336.dp),
         ) {
-            AnimatedVisibility(
-                visible = visible,
-                enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
-                    scaleIn(
-                        animationSpec = LucentMotion.bubblySpring(visualConfig.motionStyle),
-                        initialScale = 0.80f,
-                        transformOrigin = TransformOrigin(0.92f, 0.96f),
-                    ),
-                exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)) +
-                    scaleOut(
-                        animationSpec = LucentMotion.snappySpring(visualConfig.motionStyle),
-                        targetScale = 0.84f,
-                        transformOrigin = TransformOrigin(0.92f, 0.96f),
-                    ),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .navigationBarsPadding()
-                        .padding(start = 24.dp, end = 16.dp, bottom = 84.dp)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {},
-                        ),
-                ) {
-                    LucentDialogSurface(
-                        modifier = Modifier.widthIn(min = 286.dp, max = 336.dp),
-                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -517,9 +481,6 @@ fun MoreActionsMenu(
                             }
                         }
                     }
-                }
-            }
-        }
     }
 }
 

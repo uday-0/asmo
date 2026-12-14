@@ -1,5 +1,6 @@
 package com.asmo.browser.ui
 
+import android.view.Gravity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -103,8 +104,10 @@ import com.asmo.browser.ui.components.ProfileBadgeIcon
 import com.asmo.browser.ui.components.rememberOneUiHeaderController
 import com.asmo.browser.ui.theme.GeistFontFamily
 import com.asmo.browser.ui.theme.LocalLucentBackdropState
+import com.asmo.browser.ui.theme.LocalLucentHardwareBlurEnabled
 import com.asmo.browser.ui.theme.LocalLucentPalette
 import com.asmo.browser.ui.theme.LocalLucentVisualConfig
+import com.asmo.browser.ui.theme.LucentBlurredDialog
 import com.asmo.browser.ui.theme.LucentCapsule
 import com.asmo.browser.ui.theme.LucentCircleButton
 import com.asmo.browser.ui.theme.LucentDialogSurface
@@ -542,53 +545,27 @@ private fun OverviewHeaderMorphMenu(
     onOpenSettings: () -> Unit,
     onCloseAllTabs: () -> Unit,
 ) {
+    if (!visible) return
     val palette = LocalLucentPalette.current
+    val hwBlurActive = LocalLucentHardwareBlurEnabled.current
 
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(LucentMotion.snappySpring()),
-        exit = fadeOut(LucentMotion.snappySpring()),
-        modifier = Modifier.fillMaxSize(),
+    LucentBlurredDialog(
+        onDismissRequest = onDismiss,
+        cornerRadiusDp = 28.dp,
+        gravity = Gravity.TOP or Gravity.START,
+        xOffsetDp = 16.dp,
+        yOffsetDp = 62.dp,
+        useBlurBehind = false,
+        dimAmount = 0.22f,
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(palette.popoverScrim)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                ),
-            contentAlignment = Alignment.TopStart,
+        LucentDialogSurface(
+            fillColorOverride = palette.adaptiveSurfaceFill(
+                isPrivate = isPrivateMode,
+                elevated = true,
+                hardwareBlurActive = hwBlurActive,
+            ),
+            modifier = Modifier.widthIn(min = 232.dp, max = 276.dp),
         ) {
-            AnimatedVisibility(
-                visible = visible,
-                enter = fadeIn(LucentMotion.snappySpring()) +
-                    scaleIn(
-                        animationSpec = LucentMotion.bubblySpring(),
-                        initialScale = 0.80f,
-                        transformOrigin = TransformOrigin(0.08f, 0.04f),
-                    ),
-                exit = fadeOut(LucentMotion.snappySpring()) +
-                    scaleOut(
-                        animationSpec = LucentMotion.snappySpring(),
-                        targetScale = 0.84f,
-                        transformOrigin = TransformOrigin(0.08f, 0.04f),
-                    ),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .statusBarsPadding()
-                        .padding(start = 16.dp, top = 62.dp)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {},
-                        ),
-                ) {
-                    LucentDialogSurface(
-                        modifier = Modifier.widthIn(min = 232.dp, max = 276.dp),
-                    ) {
                         Column(modifier = Modifier.padding(vertical = 8.dp)) {
                             MenuRowItem(
                                 icon = AsmoIcons.BookmarksList,
@@ -633,9 +610,6 @@ private fun OverviewHeaderMorphMenu(
                             )
                         }
                     }
-                }
-            }
-        }
     }
 }
 
@@ -953,25 +927,26 @@ private fun FallbackTabPreview(
             isDark = palette.isDark,
         )
         Canvas(modifier = Modifier.fillMaxSize()) {
+            if (size.width < 1f || size.height < 1f) return@Canvas
             drawRect(
                 brush = Brush.linearGradient(
                     colors = spec.baseColors,
                     start = Offset.Zero,
-                    end = Offset(size.width, size.height),
+                    end = Offset(size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f)),
                 ),
             )
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(spec.topBloom, Color.Transparent),
                     center = Offset(size.width * 0.25f, size.height * 0.22f),
-                    radius = size.maxDimension * 0.72f,
+                    radius = (size.maxDimension * 0.72f).coerceAtLeast(1f),
                 ),
             )
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(spec.middleBloom, Color.Transparent),
                     center = Offset(size.width * 0.80f, size.height * 0.65f),
-                    radius = size.maxDimension * 0.72f,
+                    radius = (size.maxDimension * 0.72f).coerceAtLeast(1f),
                 ),
             )
         }

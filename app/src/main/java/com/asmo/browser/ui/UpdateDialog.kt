@@ -1,5 +1,6 @@
 package com.asmo.browser.ui
 
+import android.view.Gravity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,13 +20,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import com.asmo.browser.ui.theme.GeistFontFamily
+import com.asmo.browser.ui.theme.LocalLucentHardwareBlurEnabled
 import com.asmo.browser.ui.theme.LocalLucentPalette
 import com.asmo.browser.ui.theme.LocalLucentPrivateMode
+import com.asmo.browser.ui.theme.LucentBlurredDialog
 import com.asmo.browser.ui.theme.LucentCapsule
 import com.asmo.browser.ui.theme.LucentDialogSurface
 import com.asmo.browser.updater.ReleaseInfo
@@ -153,9 +156,20 @@ private fun LucentAlertModal(
 ) {
     val palette = LocalLucentPalette.current
     val isPrivateMode = LocalLucentPrivateMode.current
+    val hwBlurActive = LocalLucentHardwareBlurEnabled.current
     val activeAccent = palette.activeAccent(isPrivateMode)
-    Dialog(onDismissRequest = onDismiss) {
-        LucentDialogSurface(modifier = Modifier.fillMaxWidth()) {
+    val dialogWidth = (LocalConfiguration.current.screenWidthDp.dp - 48.dp).coerceIn(280.dp, 380.dp)
+    LucentBlurredDialog(
+        onDismissRequest = onDismiss,
+        cornerRadiusDp = 28.dp,
+        gravity = Gravity.CENTER,
+        useBlurBehind = true,
+        dimAmount = 0.28f,
+    ) {
+        LucentDialogSurface(
+            fillColorOverride = palette.adaptiveSurfaceFill(isPrivateMode, elevated = true, hardwareBlurActive = hwBlurActive),
+            modifier = Modifier.width(dialogWidth),
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

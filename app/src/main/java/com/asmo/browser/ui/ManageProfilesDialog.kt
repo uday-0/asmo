@@ -1,5 +1,6 @@
 package com.asmo.browser.ui
 
+import android.view.Gravity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,19 +34,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import com.asmo.browser.engine.BrowserProfile
 import com.asmo.browser.engine.ProfileIconKey
 import com.asmo.browser.ui.components.AsmoIcons
 import com.asmo.browser.ui.components.ProfileBadgeIcon
 import com.asmo.browser.ui.theme.GeistFontFamily
+import com.asmo.browser.ui.theme.LocalLucentHardwareBlurEnabled
 import com.asmo.browser.ui.theme.LocalLucentPalette
 import com.asmo.browser.ui.theme.LocalLucentPrivateMode
+import com.asmo.browser.ui.theme.LucentBlurredDialog
 import com.asmo.browser.ui.theme.LucentCapsule
 import com.asmo.browser.ui.theme.LucentDialogSurface
 import com.asmo.browser.ui.theme.rememberLucentHapticTrigger
@@ -58,15 +61,25 @@ fun CreateProfileDialog(
 ) {
     val palette = LocalLucentPalette.current
     val isPrivateMode = LocalLucentPrivateMode.current
+    val hwBlurActive = LocalLucentHardwareBlurEnabled.current
     val haptics = rememberLucentHapticTrigger()
+    val dialogWidth = (LocalConfiguration.current.screenWidthDp.dp - 44.dp).coerceIn(280.dp, 380.dp)
     var name by remember { mutableStateOf("") }
     var selectedIcon by remember { mutableStateOf(ProfileIconKey.BRIEFCASE) }
     var selectedTint by remember { mutableLongStateOf(BrowserProfile.ACCENT_OPTIONS.first()) }
     val trimmedName = name.trim()
 
-    Dialog(onDismissRequest = onDismiss) {
+    LucentBlurredDialog(
+        onDismissRequest = onDismiss,
+        cornerRadiusDp = 28.dp,
+        gravity = Gravity.CENTER,
+        adjustIme = true,
+        useBlurBehind = true,
+        dimAmount = 0.28f,
+    ) {
         LucentDialogSurface(
-            modifier = Modifier.fillMaxWidth(),
+            fillColorOverride = palette.adaptiveSurfaceFill(isPrivateMode, elevated = true, hardwareBlurActive = hwBlurActive),
+            modifier = Modifier.width(dialogWidth),
         ) {
             Column(
                 modifier = Modifier
@@ -283,11 +296,21 @@ fun ManageProfilesDialog(
     onDismiss: () -> Unit,
 ) {
     val palette = LocalLucentPalette.current
+    val isPrivateMode = LocalLucentPrivateMode.current
+    val hwBlurActive = LocalLucentHardwareBlurEnabled.current
     val haptics = rememberLucentHapticTrigger()
+    val dialogWidth = (LocalConfiguration.current.screenWidthDp.dp - 44.dp).coerceIn(280.dp, 380.dp)
 
-    Dialog(onDismissRequest = onDismiss) {
+    LucentBlurredDialog(
+        onDismissRequest = onDismiss,
+        cornerRadiusDp = 28.dp,
+        gravity = Gravity.CENTER,
+        useBlurBehind = true,
+        dimAmount = 0.28f,
+    ) {
         LucentDialogSurface(
-            modifier = Modifier.fillMaxWidth(),
+            fillColorOverride = palette.adaptiveSurfaceFill(isPrivateMode, elevated = true, hardwareBlurActive = hwBlurActive),
+            modifier = Modifier.width(dialogWidth),
         ) {
             Column(
                 modifier = Modifier

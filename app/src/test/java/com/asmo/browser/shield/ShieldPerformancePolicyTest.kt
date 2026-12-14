@@ -15,6 +15,7 @@ class ShieldPerformancePolicyTest {
                 "/pagead/js/adsbygoogle.js",
                 "##.adsbygoogle",
                 "##div:has(.promotedlink)",
+                "##[data-ad*='sponsored']",
                 "##*",
                 "reddit.com##shreddit-ad-post",
                 "m.youtube.com##ytm-promoted-sparkles-web-renderer",
@@ -45,6 +46,7 @@ class ShieldPerformancePolicyTest {
         assertTrue(policy.cssSelectors.contains(".adsbygoogle"))
         assertTrue(policy.cssSelectors.contains("shreddit-ad-post"))
         assertFalse(policy.cssSelectors.any { it.contains(":has(") })
+        assertFalse(policy.cssSelectors.any { it.contains("*=") })
         assertFalse(policy.cssSelectors.any { it == "*" })
         assertFalse(policy.cssSelectors.contains("ytm-promoted-sparkles-web-renderer"))
 
@@ -61,8 +63,29 @@ class ShieldPerformancePolicyTest {
         )
         assertTrue(js.contains("extractHostFast"))
         assertTrue(js.contains("hostInSet"))
-        assertTrue(js.contains("child.tagName === 'SCRIPT' || child.tagName === 'IFRAME'"))
-        assertFalse(js.contains("__asmoJsonPruneInstalled = true"))
+        assertFalse(js.contains("Element.prototype.appendChild"))
+        assertFalse(js.contains("Element.prototype.insertBefore"))
+        assertFalse(js.contains("__asmoJsonPruneInstalled"))
+    }
+
+    @Test
+    fun `lightweight ad-blocking mode keeps CSS and popups without network or json hooks`() {
+        val compiled = sampleFilterSet()
+        val js = AsmoShieldInjector.buildShieldInjectionJs(
+            pageHost = "www.reddit.com",
+            compiled = compiled,
+            shieldEnabled = true,
+            isSitePaused = false,
+            blockPopups = true,
+            lightweightMode = true,
+        )
+        assertTrue(js.contains("asmo-shield-css"))
+        assertTrue(js.contains("shreddit-ad-post"))
+        assertTrue(js.contains("window.open"))
+        assertFalse(js.contains("window.fetch"))
+        assertFalse(js.contains("XMLHttpRequest"))
+        assertFalse(js.contains("Element.prototype.appendChild"))
+        assertFalse(js.contains("JSON.parse"))
     }
 
     @Test

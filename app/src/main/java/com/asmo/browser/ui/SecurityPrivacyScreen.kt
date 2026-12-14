@@ -1,5 +1,6 @@
 package com.asmo.browser.ui
 
+import android.view.Gravity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -48,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -62,9 +64,11 @@ import com.asmo.browser.ui.components.AsmoIcons
 import com.asmo.browser.ui.components.OneUiPullTitleSpacer
 import com.asmo.browser.ui.components.rememberOneUiHeaderController
 import com.asmo.browser.ui.theme.GeistFontFamily
+import com.asmo.browser.ui.theme.LocalLucentHardwareBlurEnabled
 import com.asmo.browser.ui.theme.LocalLucentPalette
 import com.asmo.browser.ui.theme.LocalLucentPrivateMode
 import com.asmo.browser.ui.theme.LocalLucentVisualConfig
+import com.asmo.browser.ui.theme.LucentBlurredDialog
 import com.asmo.browser.ui.theme.LucentCapsule
 import com.asmo.browser.ui.theme.LucentCircleButton
 import com.asmo.browser.ui.theme.LucentDialogSurface
@@ -384,11 +388,7 @@ fun SecurityPrivacyScreen(
             }
         }
 
-        AnimatedVisibility(
-            visible = showResetSecretConfirm,
-            enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)),
-            exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)),
-        ) {
+        if (showResetSecretConfirm) {
             ResetSecretModeConfirmDialog(
                 onConfirm = {
                     showResetSecretConfirm = false
@@ -698,22 +698,22 @@ fun SslConnectionWarningDialog(
     onContinueOverHttp: (String) -> Unit,
 ) {
     val palette = LocalLucentPalette.current
+    val isPrivateMode = LocalLucentPrivateMode.current
+    val hwBlurActive = LocalLucentHardwareBlurEnabled.current
+    val dialogWidth = (LocalConfiguration.current.screenWidthDp.dp - 44.dp).coerceIn(280.dp, 380.dp)
     var showAdvanced by remember(warning) { mutableStateOf(false) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.popoverScrim)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-            )
-            .padding(horizontal = 24.dp),
-        contentAlignment = Alignment.Center,
+    LucentBlurredDialog(
+        onDismissRequest = onGoBackSafely,
+        cornerRadiusDp = 28.dp,
+        gravity = Gravity.CENTER,
+        dismissOnClickOutside = false,
+        useBlurBehind = true,
+        dimAmount = 0.34f,
     ) {
         LucentDialogSurface(
-            modifier = Modifier.widthIn(max = 380.dp),
+            fillColorOverride = palette.adaptiveSurfaceFill(isPrivateMode, elevated = true, hardwareBlurActive = hwBlurActive),
+            modifier = Modifier.width(dialogWidth),
         ) {
             Column(
                 modifier = Modifier
@@ -843,28 +843,21 @@ fun ExternalAppPromptDialog(
     onDismiss: () -> Unit,
 ) {
     val palette = LocalLucentPalette.current
+    val isPrivateMode = LocalLucentPrivateMode.current
+    val hwBlurActive = LocalLucentHardwareBlurEnabled.current
+    val dialogWidth = (LocalConfiguration.current.screenWidthDp.dp - 44.dp).coerceIn(280.dp, 360.dp)
     val scheme = externalUri.substringBefore(':').lowercase().ifBlank { "external" }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.popoverScrim)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            )
-            .padding(horizontal = 24.dp),
-        contentAlignment = Alignment.Center,
+    LucentBlurredDialog(
+        onDismissRequest = onDismiss,
+        cornerRadiusDp = 28.dp,
+        gravity = Gravity.CENTER,
+        useBlurBehind = true,
+        dimAmount = 0.28f,
     ) {
         LucentDialogSurface(
-            modifier = Modifier
-                .widthIn(max = 360.dp)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                ),
+            fillColorOverride = palette.adaptiveSurfaceFill(isPrivateMode, elevated = true, hardwareBlurActive = hwBlurActive),
+            modifier = Modifier.width(dialogWidth),
         ) {
             Column(
                 modifier = Modifier
@@ -954,26 +947,19 @@ private fun ResetSecretModeConfirmDialog(
     onDismiss: () -> Unit,
 ) {
     val palette = LocalLucentPalette.current
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.popoverScrim)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            )
-            .padding(horizontal = 24.dp),
-        contentAlignment = Alignment.Center,
+    val isPrivateMode = LocalLucentPrivateMode.current
+    val hwBlurActive = LocalLucentHardwareBlurEnabled.current
+    val dialogWidth = (LocalConfiguration.current.screenWidthDp.dp - 44.dp).coerceIn(280.dp, 360.dp)
+    LucentBlurredDialog(
+        onDismissRequest = onDismiss,
+        cornerRadiusDp = 28.dp,
+        gravity = Gravity.CENTER,
+        useBlurBehind = true,
+        dimAmount = 0.28f,
     ) {
         LucentDialogSurface(
-            modifier = Modifier
-                .widthIn(max = 360.dp)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                ),
+            fillColorOverride = palette.adaptiveSurfaceFill(isPrivateMode, elevated = true, hardwareBlurActive = hwBlurActive),
+            modifier = Modifier.width(dialogWidth),
         ) {
             Column(
                 modifier = Modifier

@@ -1,5 +1,6 @@
 package com.asmo.browser.ui
 
+import android.view.Gravity
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -12,22 +13,19 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -49,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -65,8 +64,11 @@ import com.asmo.browser.engine.UrlResolver
 import com.asmo.browser.ui.components.AsmoIcons
 import com.asmo.browser.ui.components.ProfileBadgeIcon
 import com.asmo.browser.ui.theme.GeistFontFamily
+import com.asmo.browser.ui.theme.LocalLucentHardwareBlurEnabled
 import com.asmo.browser.ui.theme.LocalLucentPalette
+import com.asmo.browser.ui.theme.LocalLucentPrivateMode
 import com.asmo.browser.ui.theme.LocalLucentVisualConfig
+import com.asmo.browser.ui.theme.LucentBlurredDialog
 import com.asmo.browser.ui.theme.LucentCapsule
 import com.asmo.browser.ui.theme.LucentCircleButton
 import com.asmo.browser.ui.theme.LucentDialogSurface
@@ -182,7 +184,6 @@ fun homeGradientSpecFor(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreenCanvas(
     isPrivateMode: Boolean,
@@ -215,11 +216,12 @@ fun HomeScreenCanvas(
 
     Box(modifier = modifier.fillMaxSize()) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            if (size.width < 1f || size.height < 1f) return@Canvas
             drawRect(
                 brush = Brush.linearGradient(
                     colors = spec.baseColors,
                     start = Offset(0f, 0f),
-                    end = Offset(size.width * 0.92f, size.height),
+                    end = Offset((size.width * 0.92f).coerceAtLeast(1f), size.height.coerceAtLeast(1f)),
                 ),
             )
 
@@ -227,7 +229,7 @@ fun HomeScreenCanvas(
                 brush = Brush.radialGradient(
                     colors = listOf(spec.topBloom, Color.Transparent),
                     center = Offset(size.width * 0.16f, size.height * 0.20f),
-                    radius = size.maxDimension * 0.64f,
+                    radius = (size.maxDimension * 0.64f).coerceAtLeast(1f),
                 ),
             )
 
@@ -235,7 +237,7 @@ fun HomeScreenCanvas(
                 brush = Brush.radialGradient(
                     colors = listOf(spec.middleBloom, Color.Transparent),
                     center = Offset(size.width * 0.84f, size.height * 0.42f),
-                    radius = size.maxDimension * 0.66f,
+                    radius = (size.maxDimension * 0.66f).coerceAtLeast(1f),
                 ),
             )
 
@@ -243,7 +245,7 @@ fun HomeScreenCanvas(
                 brush = Brush.radialGradient(
                     colors = listOf(spec.bottomBloom, Color.Transparent),
                     center = Offset(size.width * 0.36f, size.height * 0.80f),
-                    radius = size.maxDimension * 0.60f,
+                    radius = (size.maxDimension * 0.60f).coerceAtLeast(1f),
                 ),
             )
         }
@@ -336,25 +338,32 @@ fun HomeScreenCanvas(
             }
 
             if (showInteractiveControls && shortcuts.isNotEmpty()) {
-                FlowRow(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
-                    maxItemsInEachRow = 4,
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    shortcuts.forEach { shortcut ->
-                        HomeShortcutTile(
-                            shortcut = shortcut,
-                            isPrivateMode = isPrivateMode,
-                            onTap = {
-                                haptics(HapticFeedbackType.TextHandleMove)
-                                onOpenShortcut(shortcut.url)
-                            },
-                            onLongPress = {
-                                haptics(HapticFeedbackType.LongPress)
-                                onOpenEditShortcuts()
-                            },
-                        )
+                    shortcuts.chunked(4).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            rowItems.forEach { shortcut ->
+                                HomeShortcutTile(
+                                    shortcut = shortcut,
+                                    isPrivateMode = isPrivateMode,
+                                    onTap = {
+                                        haptics(HapticFeedbackType.TextHandleMove)
+                                        onOpenShortcut(shortcut.url)
+                                    },
+                                    onLongPress = {
+                                        haptics(HapticFeedbackType.LongPress)
+                                        onOpenEditShortcuts()
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -451,7 +460,11 @@ fun HomeShortcutsEditSheet(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLucentPalette.current
+    val isPrivateMode = LocalLucentPrivateMode.current
+    val hwBlurActive = LocalLucentHardwareBlurEnabled.current
     val haptics = rememberLucentHapticTrigger()
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val sheetWidth = (screenWidthDp.dp - 32.dp).coerceIn(280.dp, 440.dp)
     var titleInput by remember { mutableStateOf("") }
     var urlInput by remember { mutableStateOf("") }
 
@@ -464,29 +477,22 @@ fun HomeShortcutsEditSheet(
         }
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(palette.popoverScrim)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            )
-            .navigationBarsPadding()
-            .imePadding()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        contentAlignment = Alignment.BottomCenter,
+    LucentBlurredDialog(
+        onDismissRequest = onDismiss,
+        cornerRadiusDp = 28.dp,
+        gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+        yOffsetDp = 14.dp,
+        adjustIme = true,
+        useBlurBehind = true,
+        dimAmount = 0.28f,
     ) {
         LucentDialogSurface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 440.dp)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                ),
+            fillColorOverride = palette.adaptiveSurfaceFill(
+                isPrivate = isPrivateMode,
+                elevated = true,
+                hardwareBlurActive = hwBlurActive,
+            ),
+            modifier = modifier.width(sheetWidth),
         ) {
             Column(
                 modifier = Modifier
@@ -541,13 +547,14 @@ fun HomeShortcutsEditSheet(
                 }
 
                 if (shortcuts.isNotEmpty()) {
-                    LazyColumn(
+                    Column(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height((shortcuts.size.coerceAtMost(3) * 56).dp),
+                            .heightIn(max = 188.dp)
+                            .verticalScroll(rememberScrollState()),
                     ) {
-                        items(items = shortcuts, key = { it.id }) { item ->
+                        shortcuts.forEach { item ->
                             val domain = remember(item.url) { UrlResolver.extractDisplayDomain(item.url) }
                             Row(
                                 modifier = Modifier

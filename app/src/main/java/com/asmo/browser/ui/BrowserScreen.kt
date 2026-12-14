@@ -48,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -90,6 +91,7 @@ import com.asmo.browser.engine.PendingWebContextMenu
 import com.asmo.browser.engine.ProfileIconKey
 import com.asmo.browser.engine.SearchEngine
 import com.asmo.browser.engine.SmartAntiTrackingMode
+import com.asmo.browser.engine.TabHibernationPolicy
 import com.asmo.browser.engine.WebScrollDirection
 import com.asmo.browser.history.HistoryEntry
 import com.asmo.browser.ui.components.AsmoIcons
@@ -105,8 +107,6 @@ import com.asmo.browser.ui.theme.LocalLucentPrivateMode
 import com.asmo.browser.ui.theme.LocalLucentVisualConfig
 import com.asmo.browser.ui.theme.LucentCircleButton
 import com.asmo.browser.ui.theme.LucentMotion
-import com.asmo.browser.ui.theme.lucentBackdropSource
-import com.asmo.browser.ui.theme.rememberLucentBackdropState
 import com.asmo.browser.ui.theme.rememberLucentHapticTrigger
 import com.asmo.browser.updater.ReleaseInfo
 import com.asmo.browser.updater.UpdateUiState
@@ -116,9 +116,14 @@ import com.asmo.browser.video.WebVideoState
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
+@Stable
+private class WebHostLiveFlags {
+    var canPullToRefresh: Boolean = false
+}
+
 private class WebHostContainer(context: Context) : FrameLayout(context) {
     var allowWebInteraction: Boolean = true
-    var canPullToRefresh: Boolean = false
+    var canPullToRefreshProvider: (() -> Boolean)? = null
     var onPullFractionChanged: ((Float) -> Unit)? = null
     var onTriggerPullRefresh: (() -> Unit)? = null
 
@@ -154,7 +159,7 @@ private class WebHostContainer(context: Context) : FrameLayout(context) {
             MotionEvent.ACTION_DOWN -> {
                 interceptingPull = false
                 isTrackingDownPull = false
-                if (canPullToRefresh && ev.pointerCount == 1) {
+                if (canPullToRefreshProvider?.invoke() == true && ev.pointerCount == 1) {
                     val active = activeAsmoView()
                     if (active != null && active.isPageAtTop) {
                         isTrackingDownPull = true
@@ -244,12 +249,12 @@ private fun WebViewHostLayer(
     isFullScreenOverlayOpen: Boolean,
     isSecretViewLocked: Boolean,
     isOverlayBlockingWeb: Boolean,
-    canPullToRefresh: Boolean,
     viewportMode: BottomBarViewportMode,
     croppedBottomInsetDp: Dp,
     isVideoFullscreen: Boolean,
     isInPipMode: Boolean,
-    pullProgressProvider: () -> Float,
+    liveFlags: WebHostLiveFlags,
+    gestureBridge: BottomGestureBridge,
     getOrCreateWebView: (tabId: String, activityContext: Context) -> AsmoWebView?,
     getRetainedWebViews: () -> List<Pair<String, AsmoWebView>>,
     onPullFractionChanged: (Float) -> Unit,
@@ -271,7 +276,7 @@ private fun WebViewHostLayer(
             },
         )
         .graphicsLayer {
-            val pull = pullProgressProvider()
+            val pull = gestureBridge.overviewPullProgress.coerceIn(0f, 1f)
             if (pull > 0.005f) {
                 val zoomScale = 1f - pull * 0.11f
                 scaleX = zoomScale
@@ -302,7 +307,7 @@ private fun WebViewHostLayer(
         },
         update = { host ->
             host.allowWebInteraction = !isOverlayBlockingWeb
-            host.canPullToRefresh = canPullToRefresh
+            host.canPullToRefreshProvider = { liveFlags.canPullToRefresh }
             host.onPullFractionChanged = onPullFractionChanged
             host.onTriggerPullRefresh = onTriggerPullRefresh
 
@@ -331,7 +336,7 @@ private fun WebViewHostLayer(
 
             val shouldShow = !isHomeScreen && !isFullScreenOverlayOpen && !isSecretViewLocked && activeTabId != null
             val targetVisibleId = if (shouldShow) activeTabId else null
-            if (host.lastVisibleTargetId == targetVisibleId && host.lastShouldBeVisible == shouldShow && !isHomeScreen) {
+            if (host.lastVisibleTargetId == targetVisibleId && host.lastShouldBeVisible == shouldShow) {
                 // Skip allocating retained map or traversing child views when visibility hasn't changed
                 return@AndroidView
             }
@@ -421,6 +426,9 @@ fun BrowserScreen(
     onSelectMotionStyle: (FluidMotionStyle) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onToggleVideoAssistant: (Boolean) -> Unit,
+    onToggleBatterySaverMode: (Boolean) -> Unit,
+    onSelectTabHibernationPolicy: (TabHibernationPolicy) -> Unit,
+    onToggleLightweightAdBlockMode: (Boolean) -> Unit,
     onSelectSmartAntiTracking: (SmartAntiTrackingMode) -> Unit,
     onToggleHttpsFirst: (Boolean) -> Unit,
     onToggleGpcAndDnt: (Boolean) -> Unit,
@@ -473,7 +481,6 @@ fun BrowserScreen(
     val haptics = rememberLucentHapticTrigger()
     val density = LocalDensity.current
 
-    val rootBackdropState = rememberLucentBackdropState()
     val gestureBridge = remember { BottomGestureBridge() }
 
     var bottomBarMode by remember { mutableStateOf(BottomBarMode.EXPANDED_BAR) }
@@ -699,15 +706,17 @@ fun BrowserScreen(
     // Cropped Viewport dynamic padding (optional mode); Smart Floating stays edge-to-edge behind bar.
     val expandedCroppedInset = 82.dp
     val collapsedCroppedInset = 49.dp
-    val croppedBottomInsetDp by animateDpAsState(
+    val rawCroppedInsetDp by animateDpAsState(
         targetValue = when {
             viewportMode != BottomBarViewportMode.CROPPED_VIEWPORT || isHomeScreen -> 0.dp
             bottomBarMode == BottomBarMode.COLLAPSED_PILL -> collapsedCroppedInset
             else -> expandedCroppedInset
         },
-        animationSpec = LucentMotion.collapseSpring(),
+        animationSpec = LucentMotion.collapseSpring(visualConfig.motionStyle),
         label = "croppedViewportBottomInset",
     )
+    // Only recompute inset on WebViewHostLayer when CROPPED_VIEWPORT is actively selected
+    val croppedBottomInsetDp = if (viewportMode == BottomBarViewportMode.CROPPED_VIEWPORT) rawCroppedInsetDp else 0.dp
 
     val navBarHeightDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
     val pullProgress = gestureBridge.overviewPullProgress.coerceIn(0f, 1f)
@@ -724,7 +733,7 @@ fun BrowserScreen(
 
     CompositionLocalProvider(
         LocalLucentPrivateMode provides workspaceState.isPrivateMode,
-        LocalLucentBackdropState provides rootBackdropState,
+        LocalLucentBackdropState provides null,
     ) {
         Box(
             modifier = Modifier
@@ -732,6 +741,26 @@ fun BrowserScreen(
                 .background(if (palette.isDark) Color(0xFF0E1014) else Color(0xFFF3F5F9)),
         ) {
             // Isolated WPEView Host (never recomposes on scroll collapse, load progress, or bar animations!)
+            val webHostLiveFlags = remember { WebHostLiveFlags() }
+            webHostLiveFlags.canPullToRefresh = !isHomeScreen &&
+                (activeTab?.isAtTop != false) &&
+                !isOverlayBlockingWeb &&
+                !isVideoFullscreen
+            val onPullFractionStable = remember {
+                { frac: Float ->
+                    if (!isPullRefreshingSpin) {
+                        pullRefreshFraction = frac
+                    }
+                }
+            }
+            val onTriggerPullRefreshStable = remember(onReloadOrStop, haptics) {
+                {
+                    haptics(HapticFeedbackType.TextHandleMove)
+                    isPullRefreshingSpin = true
+                    pullRefreshFraction = 1f
+                    onReloadOrStop()
+                }
+            }
             WebViewHostLayer(
                 activeTabId = activeTabId,
                 isHomeScreen = isHomeScreen,
@@ -739,41 +768,36 @@ fun BrowserScreen(
                 isFullScreenOverlayOpen = isFullScreenOverlayOpen,
                 isSecretViewLocked = isSecretViewLocked,
                 isOverlayBlockingWeb = isOverlayBlockingWeb,
-                canPullToRefresh = !isHomeScreen && (activeTab?.isAtTop != false) && !isOverlayBlockingWeb && !isVideoFullscreen,
                 viewportMode = viewportMode,
                 croppedBottomInsetDp = croppedBottomInsetDp,
                 isVideoFullscreen = isVideoFullscreen,
                 isInPipMode = isInPipMode,
-                pullProgressProvider = { gestureBridge.overviewPullProgress.coerceIn(0f, 1f) },
+                liveFlags = webHostLiveFlags,
+                gestureBridge = gestureBridge,
                 getOrCreateWebView = getOrCreateWebView,
                 getRetainedWebViews = getRetainedWebViews,
-                onPullFractionChanged = { frac ->
-                    if (!isPullRefreshingSpin) {
-                        pullRefreshFraction = frac
-                    }
-                },
-                onTriggerPullRefresh = {
-                    haptics(HapticFeedbackType.TextHandleMove)
-                    isPullRefreshingSpin = true
-                    pullRefreshFraction = 1f
-                    onReloadOrStop()
-                },
+                onPullFractionChanged = onPullFractionStable,
+                onTriggerPullRefresh = onTriggerPullRefreshStable,
             )
 
-            // Smooth Pull-to-Refresh frosted Lucent indicator badge
+            // Smooth Pull-to-Refresh frosted Lucent indicator badge (infinite spin only when actively refreshing)
             val visiblePullFrac = if (isPullRefreshingSpin) 1f else pullRefreshFraction
             if (visiblePullFrac > 0.04f && !isHomeScreen && !isFullScreenOverlayOpen && !isVideoFullscreen && !isInPipMode) {
-                val spinAnim = rememberInfiniteTransition(label = "pullRefreshSpin")
-                val infiniteAngle by spinAnim.animateFloat(
-                    initialValue = 0f,
-                    targetValue = 360f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 820, easing = LinearEasing),
-                        repeatMode = RepeatMode.Restart,
-                    ),
-                    label = "pullRefreshSpinAngle",
-                )
-                val rotationDeg = if (isPullRefreshingSpin) infiniteAngle else visiblePullFrac * 260f
+                val rotationDeg = if (isPullRefreshingSpin && visualConfig.motionStyle != FluidMotionStyle.REDUCED) {
+                    val spinAnim = rememberInfiniteTransition(label = "pullRefreshSpin")
+                    val infiniteAngle by spinAnim.animateFloat(
+                        initialValue = 0f,
+                        targetValue = 360f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 820, easing = LinearEasing),
+                            repeatMode = RepeatMode.Restart,
+                        ),
+                        label = "pullRefreshSpinAngle",
+                    )
+                    infiniteAngle
+                } else {
+                    visiblePullFrac * 260f
+                }
                 val effectivePull = visiblePullFrac.coerceIn(0f, 1.3f)
                 LucentCircleButton(
                     onClick = {},
@@ -863,7 +887,6 @@ fun BrowserScreen(
                     onOpenEditShortcuts = { isEditShortcutsOpen = true },
                     modifier = Modifier
                         .fillMaxSize()
-                        .lucentBackdropSource(rootBackdropState, zIndex = 0f)
                         .graphicsLayer {
                             val zoomScale = 1f - pullProgress * 0.11f
                             scaleX = zoomScale
@@ -973,21 +996,27 @@ fun BrowserScreen(
                         .fillMaxSize()
                         .graphicsLayer {
                             alpha = if (isFullScreenOverlayOpen) 1f else pullProgress
-                        }
-                        .lucentBackdropSource(rootBackdropState, zIndex = 0.5f),
+                        },
                 )
             }
 
-            // Unified Merged Bottom Capsule & EDITING_URL Overlay (or Find in Page Bar)
-            AnimatedVisibility(
-                visible = !isFullScreenOverlayOpen && !isVideoFullscreen && !isInPipMode && !isSecretViewLocked && !isFindInPageOpen && !isEditShortcutsOpen,
-                enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
-                    slideInVertically(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 2 },
-                exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)) +
-                    slideOutVertically(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 2 },
-                modifier = Modifier.align(Alignment.BottomCenter),
-            ) {
+            // Unified Merged Bottom Capsule & EDITING_URL Overlay (synced directly for SurfaceFlinger blur window!)
+            val showBottomBar = !isFullScreenOverlayOpen &&
+                !isVideoFullscreen &&
+                !isInPipMode &&
+                !isSecretViewLocked &&
+                !isFindInPageOpen &&
+                !isEditShortcutsOpen &&
+                pendingContextMenu == null &&
+                pendingSslWarning == null &&
+                pendingExternalAppUri == null &&
+                !isCreateProfileDialogOpen &&
+                !isManageProfilesDialogOpen &&
+                (updateState is UpdateUiState.Idle || updateState is UpdateUiState.Checking)
+
+            Box(modifier = Modifier.align(Alignment.BottomCenter)) {
                 CompactBottomBar(
+                    visible = showBottomBar,
                     tabs = workspaceState.currentSpaceTabs,
                     activeTab = activeTab,
                     tabIndex = workspaceState.activeTabIndex,
@@ -1149,6 +1178,9 @@ fun BrowserScreen(
                     onSelectMotionStyle = onSelectMotionStyle,
                     onToggleHaptics = onToggleHaptics,
                     onToggleVideoAssistant = onToggleVideoAssistant,
+                    onToggleBatterySaverMode = onToggleBatterySaverMode,
+                    onSelectTabHibernationPolicy = onSelectTabHibernationPolicy,
+                    onToggleLightweightAdBlockMode = onToggleLightweightAdBlockMode,
                     onOpenSecurityPrivacy = { isSecurityPrivacyOpen = true },
                     onToggleShieldEnabled = onToggleShieldEnabled,
                     onRemovePausedShieldDomain = onRemovePausedShieldDomain,
@@ -1306,14 +1338,8 @@ fun BrowserScreen(
                 onOpenSettings = { isSettingsOpen = true },
             )
 
-            // Home Shortcuts Edit Sheet (lower half ergonomic one-hand access)
-            AnimatedVisibility(
-                visible = isEditShortcutsOpen && isHomeScreen && !isFullScreenOverlayOpen && !isInPipMode,
-                enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
-                    slideInVertically(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 4 },
-                exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)) +
-                    slideOutVertically(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 4 },
-            ) {
+            // Home Shortcuts Edit Sheet (lower half ergonomic one-hand access in hardware-blurred modal)
+            if (isEditShortcutsOpen && isHomeScreen && !isFullScreenOverlayOpen && !isInPipMode) {
                 HomeShortcutsEditSheet(
                     shortcuts = workspaceState.homeShortcuts,
                     onAddShortcut = onAddHomeShortcut,

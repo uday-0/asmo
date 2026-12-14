@@ -1,7 +1,8 @@
 package com.asmo.browser.ui.components
 
 import android.content.ClipboardManager
-import androidx.compose.animation.AnimatedContent
+import android.view.Gravity
+import android.view.ViewGroup
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -18,7 +19,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,17 +30,18 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
@@ -60,6 +61,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,7 +69,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
@@ -86,10 +87,14 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -100,20 +105,24 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import com.asmo.browser.engine.AutocompleteRanker
 import com.asmo.browser.engine.AutocompleteSource
+import com.asmo.browser.engine.AutocompleteSuggestion
 import com.asmo.browser.engine.BookmarkEntry
 import com.asmo.browser.engine.BrowserTab
+import com.asmo.browser.engine.FluidMotionStyle
 import com.asmo.browser.engine.SearchEngine
 import com.asmo.browser.engine.SearchSuggestionFetcher
 import com.asmo.browser.history.HistoryEntry
 import com.asmo.browser.ui.theme.GeistFontFamily
+import com.asmo.browser.ui.theme.LocalLucentHardwareBlurEnabled
 import com.asmo.browser.ui.theme.LocalLucentPalette
-import com.asmo.browser.ui.theme.LocalLucentPrivateMode
 import com.asmo.browser.ui.theme.LocalLucentVisualConfig
+import com.asmo.browser.ui.theme.LucentBlurFloatingWindow
 import com.asmo.browser.ui.theme.LucentCapsule
 import com.asmo.browser.ui.theme.LucentDialogSurface
 import com.asmo.browser.ui.theme.LucentMotion
@@ -123,6 +132,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.roundToInt
 
 enum class BottomBarMode {
     EXPANDED_BAR,
@@ -145,6 +155,7 @@ private enum class UnifiedDragAxis {
 
 @Composable
 fun CompactBottomBar(
+    visible: Boolean,
     tabs: List<BrowserTab>,
     activeTab: BrowserTab?,
     tabIndex: Int,
@@ -170,6 +181,7 @@ fun CompactBottomBar(
     modifier: Modifier = Modifier,
 ) {
     val visualConfig = LocalLucentVisualConfig.current
+    val hwBlurActive = LocalLucentHardwareBlurEnabled.current
     val isEditing = mode == BottomBarMode.EDITING_URL
     val bottomMarginDp by animateDpAsState(
         targetValue = if (mode == BottomBarMode.COLLAPSED_PILL) 5.dp else 16.dp,
@@ -177,57 +189,50 @@ fun CompactBottomBar(
         label = "bottomBarMarginDp",
     )
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .then(if (isEditing) Modifier.imePadding() else Modifier)
-            .padding(start = 16.dp, end = 16.dp, bottom = bottomMarginDp, top = 8.dp),
-        contentAlignment = Alignment.BottomCenter,
-    ) {
-        AnimatedContent(
-            targetState = isEditing,
-            transitionSpec = {
-                (fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
-                    slideInVertically(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 3 } +
-                    scaleIn(LucentMotion.snappySpring(visualConfig.motionStyle), initialScale = 0.96f)) togetherWith
-                    (fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)) +
-                        slideOutVertically(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 4 } +
-                        scaleOut(LucentMotion.snappySpring(visualConfig.motionStyle), targetScale = 0.97f))
-            },
-            label = "lucentMergedBarMode",
-        ) { editing ->
-            if (editing) {
-                ActiveAddressEditBar(
-                    initialUrl = activeTab?.url.orEmpty(),
-                    searchEngine = searchEngine,
-                    isPrivateMode = isPrivateMode,
-                    bookmarks = bookmarks,
-                    historyEntries = historyEntries,
-                    onSubmit = onSubmitAddress,
-                    onCancel = onCancelEditAddress,
-                )
-            } else {
-                UnifiedMergedBottomCapsule(
-                    tabs = tabs,
-                    activeTab = activeTab,
-                    tabIndex = tabIndex,
-                    tabCount = tabCount,
-                    isPrivateMode = isPrivateMode,
-                    isCollapsed = mode == BottomBarMode.COLLAPSED_PILL,
-                    gestureBridge = gestureBridge,
-                    onExpandFromCollapsed = onExpandFromCollapsed,
-                    onBeginEditAddress = onBeginEditAddress,
-                    onBack = onBack,
-                    onForward = onForward,
-                    onReloadOrStop = onReloadOrStop,
-                    onQuickNewTab = onQuickNewTab,
-                    onSwitchAdjacentTab = onSwitchAdjacentTab,
-                    onPrepareOverviewPreview = onPrepareOverviewPreview,
-                    onOpenTabOverview = onOpenTabOverview,
-                    onOpenMoreMenu = onOpenMoreMenu,
-                )
-            }
+    // Floating capsule hosts inside SurfaceFlinger blur window when cross-window blur is enabled
+    val showCapsule = visible && !isEditing
+    UnifiedMergedBottomCapsule(
+        visible = showCapsule,
+        useFloatingBlurWindow = hwBlurActive,
+        bottomMarginDp = bottomMarginDp,
+        tabs = tabs,
+        activeTab = activeTab,
+        tabIndex = tabIndex,
+        tabCount = tabCount,
+        isPrivateMode = isPrivateMode,
+        isCollapsed = mode == BottomBarMode.COLLAPSED_PILL,
+        gestureBridge = gestureBridge,
+        onExpandFromCollapsed = onExpandFromCollapsed,
+        onBeginEditAddress = onBeginEditAddress,
+        onBack = onBack,
+        onForward = onForward,
+        onReloadOrStop = onReloadOrStop,
+        onQuickNewTab = onQuickNewTab,
+        onSwitchAdjacentTab = onSwitchAdjacentTab,
+        onPrepareOverviewPreview = onPrepareOverviewPreview,
+        onOpenTabOverview = onOpenTabOverview,
+        onOpenMoreMenu = onOpenMoreMenu,
+        modifier = modifier,
+    )
+
+    if (visible && isEditing) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 8.dp),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            ActiveAddressEditBar(
+                initialUrl = activeTab?.url.orEmpty(),
+                searchEngine = searchEngine,
+                isPrivateMode = isPrivateMode,
+                bookmarks = bookmarks,
+                historyEntries = historyEntries,
+                onSubmit = onSubmitAddress,
+                onCancel = onCancelEditAddress,
+            )
         }
     }
 }
@@ -235,6 +240,9 @@ fun CompactBottomBar(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun UnifiedMergedBottomCapsule(
+    visible: Boolean,
+    useFloatingBlurWindow: Boolean,
+    bottomMarginDp: Dp,
     tabs: List<BrowserTab>,
     activeTab: BrowserTab?,
     tabIndex: Int,
@@ -252,13 +260,17 @@ private fun UnifiedMergedBottomCapsule(
     onPrepareOverviewPreview: () -> Unit,
     onOpenTabOverview: () -> Unit,
     onOpenMoreMenu: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val palette = LocalLucentPalette.current
+    val visualConfig = LocalLucentVisualConfig.current
+    val hwBlurActive = LocalLucentHardwareBlurEnabled.current
     val haptics = rememberLucentHapticTrigger()
     val density = LocalDensity.current
     val viewConfig = LocalViewConfiguration.current
     val scope = rememberCoroutineScope()
     val textMeasurer = rememberTextMeasurer()
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
 
     val latestTabs by rememberUpdatedState(tabs)
     val latestTabIndex by rememberUpdatedState(tabIndex)
@@ -269,7 +281,7 @@ private fun UnifiedMergedBottomCapsule(
 
     val collapseProgress by animateFloatAsState(
         targetValue = if (isCollapsed) 1f else 0f,
-        animationSpec = LucentMotion.collapseSpring(),
+        animationSpec = LucentMotion.collapseSpring(visualConfig.motionStyle),
         label = "mergedCollapseProgress",
     )
 
@@ -318,49 +330,53 @@ private fun UnifiedMergedBottomCapsule(
     val verticalVelocityThreshold = with(density) { 420.dp.toPx() }
 
     val childPressScale by animateFloatAsState(
-        targetValue = if (anyChildPressed) 0.985f else 1f,
-        animationSpec = LucentMotion.bubblySpring(),
+        targetValue = if (anyChildPressed && !visualConfig.batterySaverMode) 0.985f else 1f,
+        animationSpec = LucentMotion.bubblySpring(visualConfig.motionStyle),
         label = "capsuleSquishScale",
     )
 
     val animatedProgress by animateFloatAsState(
         targetValue = if (isLoading && activeTab != null) activeTab.loadingProgress.coerceIn(0.06f, 1f) else 0f,
-        animationSpec = LucentMotion.snappySpring(),
+        animationSpec = LucentMotion.snappySpring(visualConfig.motionStyle),
         label = "mergedProgress",
     )
 
     val tabBadgeColor = if (isPrivateMode) palette.privateAccent else palette.urlBarPrimaryInk
 
-    BoxWithConstraints(
-        modifier = Modifier.fillMaxWidth(),
-        contentAlignment = Alignment.BottomCenter,
-    ) {
-        val fullWidth = maxWidth
-        val viewportWidthPx = with(density) { fullWidth.toPx() + 32.dp.toPx() }.coerceAtLeast(1f)
-        val collapsedPillWidth = (measuredTextWidthDp + 44.dp).coerceIn(112.dp, fullWidth * 0.68f)
+    val fullWidth = (screenWidthDp - 32.dp).coerceAtLeast(160.dp)
+    val viewportWidthPx = with(density) { screenWidthDp.toPx() }.coerceAtLeast(1f)
+    val maxCollapsedWidth = (fullWidth * 0.68f).coerceAtLeast(112.dp)
+    val collapsedPillWidth = (measuredTextWidthDp + 44.dp).coerceIn(112.dp, maxCollapsedWidth)
 
-        val currentWidth = lerp(fullWidth, collapsedPillWidth, collapseProgress)
-        val currentHeight = lerp(58.dp, 39.dp, collapseProgress)
+    val currentWidth = lerp(fullWidth, collapsedPillWidth, collapseProgress)
+    val currentHeight = lerp(58.dp, 39.dp, collapseProgress)
 
-        val accessoryAlpha = (1f - collapseProgress * 2.35f).coerceIn(0f, 1f)
-        val leftGroupTargetWidth = 76.dp
-        val rightGroupTargetWidth = 78.dp
-        val currentLeftGroupWidth = lerp(leftGroupTargetWidth, 0.dp, collapseProgress)
-        val currentRightGroupWidth = lerp(rightGroupTargetWidth, 0.dp, collapseProgress)
-        val showAccessories = accessoryAlpha > 0.04f && !isCollapsed
+    val accessoryAlpha = (1f - collapseProgress * 2.35f).coerceIn(0f, 1f)
+    val leftGroupTargetWidth = 76.dp
+    val rightGroupTargetWidth = 78.dp
+    val currentLeftGroupWidth = lerp(leftGroupTargetWidth, 0.dp, collapseProgress)
+    val currentRightGroupWidth = lerp(rightGroupTargetWidth, 0.dp, collapseProgress)
+    val showAccessories = accessoryAlpha > 0.04f && !isCollapsed
 
+    val navBottomPx = WindowInsets.navigationBars.getBottom(density)
+    val baseBottomMarginPx = with(density) { bottomMarginDp.toPx().roundToInt() }
+    val liftUpPx = (-clampedLiftYAnim.value).roundToInt().coerceAtLeast(0)
+    val windowWidthPx = with(density) { currentWidth.toPx().roundToInt() }.coerceAtLeast(1)
+    val windowHeightPx = with(density) { currentHeight.toPx().roundToInt() }.coerceAtLeast(1)
+    val windowCornerPx = windowHeightPx * 0.5f
+
+    val capsuleBody: @Composable (Modifier) -> Unit = { capsuleMod ->
         LucentCapsule(
-            fillColorOverride = palette.urlCapsuleFill(isPrivateMode, elevated = false),
+            fillColorOverride = palette.adaptiveUrlCapsuleFill(
+                isPrivate = isPrivateMode,
+                elevated = false,
+                hardwareBlurActive = hwBlurActive,
+            ),
             borderColorOverride = palette.urlCapsuleBorder(isPrivateMode),
             borderWidth = 1.dp,
-            modifier = Modifier
-                .width(currentWidth)
-                .height(currentHeight)
-                .graphicsLayer {
-                    translationX = boundaryNudgeAnim.value
-                    translationY = clampedLiftYAnim.value
-                },
-            scaleMultiplier = holdScaleAnim.value * childPressScale,
+            elevation = if (useFloatingBlurWindow) 0.dp else 10.dp,
+            modifier = capsuleMod,
+            scaleMultiplier = if (useFloatingBlurWindow) childPressScale else holdScaleAnim.value * childPressScale,
             glowIntensity = (holdGlowAnim.value + if (anyChildPressed) 0.16f else 0f).coerceIn(0f, 1f),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -844,19 +860,31 @@ private fun UnifiedMergedBottomCapsule(
                     }
                 }
 
-                // Luminous Lucent shimmer loading bar along bottom curve of URL capsule
+                // Lucent loading bar along bottom curve of URL capsule (shimmer pauses in Battery Saver / Reduced Motion)
                 if (isLoading && animatedProgress > 0f && !isCollapsed) {
                     val accentColor = if (isPrivateMode) palette.privateAccent else Color.White
-                    val shimmerTransition = rememberInfiniteTransition(label = "urlBarShimmer")
-                    val shimmerOffset by shimmerTransition.animateFloat(
-                        initialValue = -0.35f,
-                        targetValue = 1.35f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(durationMillis = 1250, easing = LinearEasing),
-                            repeatMode = RepeatMode.Restart,
-                        ),
-                        label = "shimmerOffset",
-                    )
+                    val useStaticBar = visualConfig.batterySaverMode || visualConfig.motionStyle == FluidMotionStyle.REDUCED
+                    val shimmerBrush = if (useStaticBar) {
+                        Brush.horizontalGradient(listOf(accentColor.copy(alpha = 0.86f), accentColor))
+                    } else {
+                        val shimmerTransition = rememberInfiniteTransition(label = "urlBarShimmer")
+                        val shimmerOffset by shimmerTransition.animateFloat(
+                            initialValue = -0.35f,
+                            targetValue = 1.35f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(durationMillis = 1250, easing = LinearEasing),
+                                repeatMode = RepeatMode.Restart,
+                            ),
+                            label = "shimmerOffset",
+                        )
+                        Brush.horizontalGradient(
+                            colorStops = arrayOf(
+                                0f to accentColor.copy(alpha = 0.78f),
+                                shimmerOffset.coerceIn(0.05f, 0.90f) to Color.White.copy(alpha = 0.92f),
+                                1f to accentColor,
+                            ),
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
@@ -869,19 +897,44 @@ private fun UnifiedMergedBottomCapsule(
                                 .fillMaxWidth(animatedProgress)
                                 .fillMaxHeight()
                                 .clip(CircleShape)
-                                .background(
-                                    Brush.horizontalGradient(
-                                        colorStops = arrayOf(
-                                            0f to accentColor.copy(alpha = 0.78f),
-                                            shimmerOffset.coerceIn(0.05f, 0.90f) to Color.White.copy(alpha = 0.92f),
-                                            1f to accentColor,
-                                        ),
-                                    ),
-                                ),
+                                .background(shimmerBrush),
                         )
                     }
                 }
             }
+        }
+    }
+
+    if (useFloatingBlurWindow) {
+        LucentBlurFloatingWindow(
+            visible = visible,
+            widthPx = windowWidthPx,
+            heightPx = windowHeightPx,
+            cornerRadiusPx = windowCornerPx,
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+            xOffsetPx = boundaryNudgeAnim.value.roundToInt(),
+            yOffsetPx = navBottomPx + baseBottomMarginPx + liftUpPx,
+            decorFitsSystemWindows = false,
+        ) {
+            capsuleBody(Modifier.fillMaxSize())
+        }
+    } else if (visible) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, bottom = bottomMarginDp, top = 8.dp),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            capsuleBody(
+                Modifier
+                    .width(currentWidth)
+                    .height(currentHeight)
+                    .graphicsLayer {
+                        translationX = boundaryNudgeAnim.value
+                        translationY = clampedLiftYAnim.value
+                    },
+            )
         }
     }
 }
@@ -898,12 +951,17 @@ private fun ActiveAddressEditBar(
 ) {
     val palette = LocalLucentPalette.current
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val rootView = LocalView.current.rootView
     val haptics = rememberLucentHapticTrigger()
     val visualConfig = LocalLucentVisualConfig.current
+    val hwBlurActive = LocalLucentHardwareBlurEnabled.current
     val activeAccent = if (isPrivateMode) palette.privateAccent else palette.urlBarPrimaryInk
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp.dp
+    var anchorBottomGapPx by remember { mutableIntStateOf(0) }
 
     var fieldValue by remember(initialUrl) {
         mutableStateOf(
@@ -981,171 +1039,149 @@ private fun ActiveAddressEditBar(
         onCancel()
     }
 
+    val sheetWidthPx = with(density) { (screenWidthDp - 32.dp).coerceAtLeast(220.dp).toPx().roundToInt() }
+    val sheetCornerPx = with(density) { 28.dp.toPx() }
+    val gapAboveEditPx = with(density) { 8.dp.toPx().roundToInt() }
+
+    if (hwBlurActive && anchorBottomGapPx > 0) {
+        LucentBlurFloatingWindow(
+            visible = mergedSuggestions.isNotEmpty(),
+            widthPx = sheetWidthPx,
+            heightPx = ViewGroup.LayoutParams.WRAP_CONTENT,
+            cornerRadiusPx = sheetCornerPx,
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+            xOffsetPx = 0,
+            yOffsetPx = anchorBottomGapPx + gapAboveEditPx,
+            decorFitsSystemWindows = false,
+        ) {
+            AutocompleteSuggestionsCard(
+                suggestions = mergedSuggestions,
+                isPrivateMode = isPrivateMode,
+                onSelectSuggestion = { suggestion ->
+                    haptics(HapticFeedbackType.TextHandleMove)
+                    submitTarget(suggestion.urlOrQuery)
+                },
+                onFillInput = { fill ->
+                    haptics(HapticFeedbackType.TextHandleMove)
+                    fieldValue = TextFieldValue(
+                        text = fill,
+                        selection = TextRange(fill.length),
+                    )
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Autocomplete Suggestions (ordered reverseLayout = true so top match sits closest to thumb!)
-        AnimatedVisibility(
-            visible = mergedSuggestions.isNotEmpty(),
-            enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
-                slideInVertically(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 5 },
-            exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)),
-        ) {
-            LucentDialogSurface(
-                fillColorOverride = palette.urlCapsuleFill(isPrivateMode, elevated = true),
-                borderColorOverride = palette.urlCapsuleBorder(isPrivateMode),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 260.dp),
+        // Fallback in-tree suggestions when SurfaceFlinger cross-window blur is disabled
+        if (!hwBlurActive) {
+            AnimatedVisibility(
+                visible = mergedSuggestions.isNotEmpty(),
+                enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                    slideInVertically(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 5 },
+                exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)),
             ) {
-                LazyColumn(
-                    reverseLayout = true,
-                    contentPadding = PaddingValues(vertical = 6.dp),
+                AutocompleteSuggestionsCard(
+                    suggestions = mergedSuggestions,
+                    isPrivateMode = isPrivateMode,
+                    onSelectSuggestion = { suggestion ->
+                        haptics(HapticFeedbackType.TextHandleMove)
+                        submitTarget(suggestion.urlOrQuery)
+                    },
+                    onFillInput = { fill ->
+                        haptics(HapticFeedbackType.TextHandleMove)
+                        fieldValue = TextFieldValue(
+                            text = fill,
+                            selection = TextRange(fill.length),
+                        )
+                    },
                     modifier = Modifier.fillMaxWidth(),
-                ) {
-                    itemsIndexed(
-                        items = mergedSuggestions,
-                        key = { idx, item -> "${item.source.name}_${item.urlOrQuery}_$idx" },
-                    ) { idx, item ->
-                        val iconVec = when (item.source) {
-                            AutocompleteSource.BOOKMARK -> AsmoIcons.StarOutline
-                            AutocompleteSource.HISTORY -> AsmoIcons.History
-                            AutocompleteSource.SEARCH_SUGGESTION -> AsmoIcons.Search
-                            AutocompleteSource.DIRECT_INPUT -> AsmoIcons.Globe
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { coords ->
+                    val rootH = rootView.height
+                    if (rootH > 0) {
+                        val topY = coords.positionInWindow().y.roundToInt()
+                        val gap = (rootH - topY).coerceAtLeast(0)
+                        if (gap != anchorBottomGapPx) {
+                            anchorBottomGapPx = gap
                         }
+                    }
+                },
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // Paste & Go / Paste & Search Quick Chip
+            if (clipboardAction != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Start,
+                ) {
+                    LucentCapsule(
+                        fillColorOverride = palette.adaptiveUrlCapsuleFill(
+                            isPrivate = isPrivateMode,
+                            elevated = true,
+                            hardwareBlurActive = false,
+                        ),
+                        borderColorOverride = palette.urlCapsuleBorder(isPrivateMode),
+                        borderWidth = 1.dp,
+                        onClick = {
+                            haptics(HapticFeedbackType.TextHandleMove)
+                            submitTarget(clipboardAction.rawText)
+                        },
+                        modifier = Modifier.height(36.dp),
+                    ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    haptics(HapticFeedbackType.TextHandleMove)
-                                    submitTarget(item.urlOrQuery)
-                                }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
                         ) {
                             Icon(
-                                imageVector = iconVec,
+                                imageVector = AsmoIcons.CopyLink,
                                 contentDescription = null,
-                                tint = if (isPrivateMode) palette.privateAccent else palette.urlBarSecondaryInk,
-                                modifier = Modifier.size(18.dp),
+                                tint = activeAccent,
+                                modifier = Modifier.size(14.dp),
                             )
-                            Spacer(modifier = Modifier.width(11.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.title,
-                                    fontFamily = GeistFontFamily,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 14.sp,
-                                    color = palette.urlBarPrimaryInk,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = item.subtitle,
-                                    fontFamily = GeistFontFamily,
-                                    fontSize = 11.5.sp,
-                                    color = palette.urlBarSecondaryInk,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (item.canFillInput) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .size(30.dp)
-                                        .clip(CircleShape)
-                                        .clickable {
-                                            haptics(HapticFeedbackType.TextHandleMove)
-                                            val fill = item.urlOrQuery
-                                            fieldValue = TextFieldValue(
-                                                text = fill,
-                                                selection = TextRange(fill.length),
-                                            )
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = AsmoIcons.ChevronLeft,
-                                        contentDescription = "Fill address bar",
-                                        tint = palette.urlBarSecondaryInk,
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .rotate(45f),
-                                    )
-                                }
-                            }
-                        }
-                        if (idx > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 43.dp, end = 14.dp)
-                                    .height(0.6.dp)
-                                    .background(palette.urlBarDivider),
+                            Text(
+                                text = clipboardAction.label,
+                                fontFamily = GeistFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 12.5.sp,
+                                color = palette.urlBarPrimaryInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
                 }
             }
-        }
 
-        // Paste & Go / Paste & Search Quick Chip
-        if (clipboardAction != null) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Start,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 LucentCapsule(
-                    fillColorOverride = palette.urlCapsuleFill(isPrivateMode, elevated = true),
+                    elevated = true,
+                    fillColorOverride = palette.adaptiveUrlCapsuleFill(
+                        isPrivate = isPrivateMode,
+                        elevated = true,
+                        hardwareBlurActive = false,
+                    ),
                     borderColorOverride = palette.urlCapsuleBorder(isPrivateMode),
                     borderWidth = 1.dp,
-                    onClick = {
-                        haptics(HapticFeedbackType.TextHandleMove)
-                        submitTarget(clipboardAction.rawText)
-                    },
-                    modifier = Modifier.height(36.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(58.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        Icon(
-                            imageVector = AsmoIcons.CopyLink,
-                            contentDescription = null,
-                            tint = activeAccent,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = clipboardAction.label,
-                            fontFamily = GeistFontFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 12.5.sp,
-                            color = palette.urlBarPrimaryInk,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            LucentCapsule(
-                elevated = true,
-                fillColorOverride = palette.urlCapsuleFill(isPrivateMode, elevated = true),
-                borderColorOverride = palette.urlCapsuleBorder(isPrivateMode),
-                borderWidth = 1.dp,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(58.dp),
-            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1232,22 +1268,128 @@ private fun ActiveAddressEditBar(
                 }
             }
 
-            LucentCapsule(
-                elevated = true,
-                fillColorOverride = palette.urlCapsuleFill(isPrivateMode, elevated = true),
-                borderColorOverride = palette.urlCapsuleBorder(isPrivateMode),
-                borderWidth = 1.dp,
-                onClick = { dismissEdit() },
-                modifier = Modifier.height(58.dp),
-            ) {
-                Text(
-                    text = "Cancel",
-                    fontFamily = GeistFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
-                    color = palette.urlBarPrimaryInk,
-                    modifier = Modifier.padding(horizontal = 18.dp),
-                )
+                LucentCapsule(
+                    elevated = true,
+                    fillColorOverride = palette.adaptiveUrlCapsuleFill(
+                        isPrivate = isPrivateMode,
+                        elevated = true,
+                        hardwareBlurActive = false,
+                    ),
+                    borderColorOverride = palette.urlCapsuleBorder(isPrivateMode),
+                    borderWidth = 1.dp,
+                    onClick = { dismissEdit() },
+                    modifier = Modifier.height(58.dp),
+                ) {
+                    Text(
+                        text = "Cancel",
+                        fontFamily = GeistFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = palette.urlBarPrimaryInk,
+                        modifier = Modifier.padding(horizontal = 18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AutocompleteSuggestionsCard(
+    suggestions: List<AutocompleteSuggestion>,
+    isPrivateMode: Boolean,
+    onSelectSuggestion: (AutocompleteSuggestion) -> Unit,
+    onFillInput: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalLucentPalette.current
+    val hwBlurActive = LocalLucentHardwareBlurEnabled.current
+    LucentDialogSurface(
+        fillColorOverride = palette.adaptiveUrlCapsuleFill(
+            isPrivate = isPrivateMode,
+            elevated = true,
+            hardwareBlurActive = hwBlurActive,
+        ),
+        borderColorOverride = palette.urlCapsuleBorder(isPrivateMode),
+        modifier = modifier.heightIn(max = 260.dp),
+    ) {
+        LazyColumn(
+            reverseLayout = true,
+            contentPadding = PaddingValues(vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            itemsIndexed(
+                items = suggestions,
+                key = { idx, item -> "${item.source.name}_${item.urlOrQuery}_$idx" },
+            ) { idx, item ->
+                val iconVec = when (item.source) {
+                    AutocompleteSource.BOOKMARK -> AsmoIcons.StarOutline
+                    AutocompleteSource.HISTORY -> AsmoIcons.History
+                    AutocompleteSource.SEARCH_SUGGESTION -> AsmoIcons.Search
+                    AutocompleteSource.DIRECT_INPUT -> AsmoIcons.Globe
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelectSuggestion(item) }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = iconVec,
+                        contentDescription = null,
+                        tint = if (isPrivateMode) palette.privateAccent else palette.urlBarSecondaryInk,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(11.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.title,
+                            fontFamily = GeistFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 14.sp,
+                            color = palette.urlBarPrimaryInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = item.subtitle,
+                            fontFamily = GeistFontFamily,
+                            fontSize = 11.5.sp,
+                            color = palette.urlBarSecondaryInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (item.canFillInput) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .clickable { onFillInput(item.urlOrQuery) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = AsmoIcons.ChevronLeft,
+                                contentDescription = "Fill address bar",
+                                tint = palette.urlBarSecondaryInk,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .rotate(45f),
+                            )
+                        }
+                    }
+                }
+                if (idx > 0) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 43.dp, end = 14.dp)
+                            .height(0.6.dp)
+                            .background(palette.urlBarDivider),
+                    )
+                }
             }
         }
     }

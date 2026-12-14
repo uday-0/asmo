@@ -112,11 +112,13 @@ fun LucentSurface(
     val isPrivateMode = LocalLucentPrivateMode.current
     val backdropState = LocalLucentBackdropState.current
     val visualConfig = LocalLucentVisualConfig.current
+    val isWindowHosted = LocalLucentWindowHosted.current
+    val hwBlurActive = LocalLucentHardwareBlurEnabled.current
 
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScaleTarget = if (isPressed && enabled && onClick != null) {
-        if (visualConfig.motionStyle == FluidMotionStyle.REDUCED) 0.985f else 0.945f
+        if (visualConfig.motionStyle == FluidMotionStyle.REDUCED || visualConfig.batterySaverMode) 0.985f else 0.945f
     } else {
         1f
     }
@@ -134,13 +136,16 @@ fun LucentSurface(
         label = "lucentLuminescenceGlow",
     )
 
-    val baseFill = fillColorOverride ?: palette.surfaceFill(
-        isPrivate = isPrivateMode,
-        elevated = elevated,
-    )
     val targetFill = if (fillColorOverride != null) {
         fillColorOverride
+    } else if (isWindowHosted) {
+        palette.adaptiveSurfaceFill(
+            isPrivate = isPrivateMode,
+            elevated = elevated,
+            hardwareBlurActive = hwBlurActive,
+        )
     } else {
+        val baseFill = palette.surfaceFill(isPrivate = isPrivateMode, elevated = elevated)
         baseFill.copy(alpha = (baseFill.alpha * visualConfig.fillAlphaMultiplier).coerceIn(0.18f, 0.94f))
     }
     val animatedFill by animateColorAsState(
@@ -183,21 +188,28 @@ fun LucentSurface(
 
     val finalScale = pressScale * scaleMultiplier
 
+    val effectiveShadow = if (isWindowHosted) 0.dp else elevation
     Box(
         modifier = modifier
             .graphicsLayer {
                 scaleX = finalScale
                 scaleY = finalScale
             }
-            .shadow(
-                elevation = elevation,
-                shape = shape,
-                ambientColor = palette.shadowColor,
-                spotColor = palette.shadowColor,
+            .then(
+                if (effectiveShadow > 0.dp) {
+                    Modifier.shadow(
+                        elevation = effectiveShadow,
+                        shape = shape,
+                        ambientColor = palette.shadowColor,
+                        spotColor = palette.shadowColor,
+                    )
+                } else {
+                    Modifier
+                },
             )
             .clip(shape)
             .then(
-                if (backdropState != null) {
+                if (backdropState != null && !isWindowHosted && !visualConfig.batterySaverMode) {
                     Modifier.lucentOpticalBackdrop(
                         state = backdropState,
                         style = opticalStyle,

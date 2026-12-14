@@ -19,6 +19,7 @@ data class BrowserTab(
     val isPrivate: Boolean = false,
     val isHomeScreen: Boolean = true,
     val isAtTop: Boolean = true,
+    val savedScrollY: Int = 0,
     val scrollDirection: WebScrollDirection = WebScrollDirection.NONE,
     val scrollEventSeq: Int = 0,
     val blockedAdsCount: Int = 0,

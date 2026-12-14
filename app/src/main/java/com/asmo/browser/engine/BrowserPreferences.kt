@@ -143,6 +143,39 @@ enum class SmartAntiTrackingMode(
     }
 }
 
+enum class TabHibernationPolicy(
+    val wireKey: String,
+    val label: String,
+    val maxWarmViews: Int,
+    val description: String,
+) {
+    IMMEDIATE(
+        wireKey = "immediate",
+        label = "Immediate",
+        maxWarmViews = 1,
+        description = "Destroy background tab renderers immediately upon switching (lowest RAM & battery).",
+    ),
+    SMART(
+        wireKey = "smart",
+        label = "Smart",
+        maxWarmViews = 1,
+        description = "Keep only 1 active tab live and hibernate background renderers cleanly.",
+    ),
+    KEEP_TWO(
+        wireKey = "keep_two",
+        label = "Keep 2 Warm",
+        maxWarmViews = 2,
+        description = "Keep up to 2 recent tabs warm in memory for instant back-and-forth switching.",
+    ),
+    ;
+
+    companion object {
+        fun fromWireKey(key: String?): TabHibernationPolicy {
+            return entries.firstOrNull { it.wireKey.equals(key, ignoreCase = true) } ?: SMART
+        }
+    }
+}
+
 data class PrivacyStatsState(
     val trackersStrippedCount: Long = 0L,
     val popupsBlockedCount: Long = 0L,
@@ -190,4 +223,8 @@ data class BrowserPreferencesState(
     val privacyStats: PrivacyStatsState = PrivacyStatsState(),
     // Useful Features
     val videoAssistantEnabled: Boolean = true,
+    // Performance & Battery
+    val batterySaverMode: Boolean = false,
+    val tabHibernationPolicy: TabHibernationPolicy = TabHibernationPolicy.SMART,
+    val lightweightAdBlockMode: Boolean = false,
 )

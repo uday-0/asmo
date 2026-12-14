@@ -49,12 +49,13 @@ data class LucentVisualConfig(
     val glassIntensity: LucentGlassIntensity = LucentGlassIntensity.BALANCED,
     val motionStyle: FluidMotionStyle = FluidMotionStyle.BUBBLY,
     val hapticsEnabled: Boolean = true,
+    val batterySaverMode: Boolean = false,
 ) {
     val fillAlphaMultiplier: Float
         get() = when (glassIntensity) {
-            LucentGlassIntensity.SUBTLE -> 0.78f
+            LucentGlassIntensity.SUBTLE -> 0.84f
             LucentGlassIntensity.BALANCED -> 1.0f
-            LucentGlassIntensity.VIVID -> 1.18f
+            LucentGlassIntensity.VIVID -> 1.12f
         }
 
     val blurMultiplier: Float
@@ -125,6 +126,43 @@ data class LucentPalette(
         isPrivate -> privateSurfaceFill
         elevated -> normalElevatedFill
         else -> normalSurfaceFill
+    }
+
+    fun adaptiveSurfaceFill(
+        isPrivate: Boolean,
+        elevated: Boolean,
+        hardwareBlurActive: Boolean,
+    ): Color {
+        val base = surfaceFill(isPrivate, elevated)
+        return if (hardwareBlurActive) {
+            val targetAlpha = when {
+                isPrivate && elevated -> 0.46f
+                isPrivate -> 0.42f
+                elevated && !isDark -> 0.48f
+                elevated && isDark -> 0.44f
+                !isDark -> 0.42f
+                else -> 0.38f
+            }
+            base.copy(alpha = targetAlpha)
+        } else {
+            val fallbackAlpha = if (elevated) 0.80f else 0.76f
+            base.copy(alpha = fallbackAlpha)
+        }
+    }
+
+    fun adaptiveUrlCapsuleFill(
+        isPrivate: Boolean,
+        elevated: Boolean,
+        hardwareBlurActive: Boolean,
+    ): Color {
+        val base = urlCapsuleFill(isPrivate, elevated)
+        return if (hardwareBlurActive) {
+            val alpha = if (elevated) 0.48f else 0.44f
+            base.copy(alpha = alpha)
+        } else {
+            val alpha = if (elevated) 0.84f else 0.78f
+            base.copy(alpha = alpha)
+        }
     }
 
     fun hairlineBorder(isPrivate: Boolean): Color =
@@ -275,10 +313,19 @@ fun AsmoTheme(
 ) {
     val palette = if (darkTheme) DarkLucentPalette else LightLucentPalette
     val colorScheme = if (darkTheme) DarkMaterialColors else LightMaterialColors
+    val crossWindowBlurEnabled = rememberCrossWindowBlurEnabled()
+    val blurRadiusPx = LucentWindowBlurDefaults.resolveBlurRadiusPx(
+        intensity = visualConfig.glassIntensity,
+        crossWindowBlurEnabled = crossWindowBlurEnabled,
+        batterySaverMode = visualConfig.batterySaverMode,
+    )
+    val hardwareBlurActive = blurRadiusPx > 0
 
     CompositionLocalProvider(
         LocalLucentPalette provides palette,
         LocalLucentVisualConfig provides visualConfig,
+        LocalLucentHardwareBlurEnabled provides hardwareBlurActive,
+        LocalLucentWindowBlurRadiusPx provides blurRadiusPx,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

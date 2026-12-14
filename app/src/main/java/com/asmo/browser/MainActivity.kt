@@ -20,12 +20,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.fragment.app.FragmentActivity
 import com.asmo.browser.engine.AppThemeMode
+import com.asmo.browser.engine.BootCrashBreaker
+import com.asmo.browser.engine.FluidMotionStyle
 import com.asmo.browser.engine.SecretModeAuthManager
 import com.asmo.browser.ui.BrowserScreen
 import com.asmo.browser.ui.theme.AsmoTheme
 import com.asmo.browser.ui.theme.LucentVisualConfig
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : FragmentActivity() {
@@ -34,12 +38,25 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val recoveredFromCrashLoop = BootCrashBreaker.prepareStartup(this)
         enableEdgeToEdge()
         if (savedInstanceState == null) {
             handleExternalViewIntent(intent)
         }
 
         setContent {
+            LaunchedEffect(Unit) {
+                if (recoveredFromCrashLoop) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Recovered from a startup issue",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+                withFrameNanos { }
+                delay(BootCrashBreaker.HEALTHY_UPTIME_MS)
+                BootCrashBreaker.markStartupHealthy(this@MainActivity)
+            }
             val workspaceState by viewModel.tabManager.workspaceState.collectAsState()
             val updateState by viewModel.appUpdater.uiState.collectAsState()
             val historyEntries by viewModel.tabManager.historyEntries.collectAsState()
@@ -77,10 +94,16 @@ class MainActivity : FragmentActivity() {
                 AppThemeMode.DARK -> true
             }
 
+            val effectiveMotionStyle = if (workspaceState.preferences.batterySaverMode) {
+                FluidMotionStyle.REDUCED
+            } else {
+                workspaceState.preferences.fluidMotionStyle
+            }
             val visualConfig = LucentVisualConfig(
                 glassIntensity = workspaceState.preferences.lucentGlassIntensity,
-                motionStyle = workspaceState.preferences.fluidMotionStyle,
+                motionStyle = effectiveMotionStyle,
                 hapticsEnabled = workspaceState.preferences.hapticsEnabled,
+                batterySaverMode = workspaceState.preferences.batterySaverMode,
             )
 
             fun requestUnlockSecret() {
@@ -201,6 +224,9 @@ class MainActivity : FragmentActivity() {
                     onSelectMotionStyle = viewModel.tabManager::setFluidMotionStyle,
                     onToggleHaptics = viewModel.tabManager::setHapticsEnabled,
                     onToggleVideoAssistant = viewModel.tabManager::setVideoAssistantEnabled,
+                    onToggleBatterySaverMode = viewModel.tabManager::setBatterySaverMode,
+                    onSelectTabHibernationPolicy = viewModel.tabManager::setTabHibernationPolicy,
+                    onToggleLightweightAdBlockMode = viewModel.tabManager::setLightweightAdBlockMode,
                     onSelectSmartAntiTracking = viewModel.tabManager::setSmartAntiTrackingMode,
                     onToggleHttpsFirst = viewModel.tabManager::setHttpsFirstMode,
                     onToggleGpcAndDnt = viewModel.tabManager::setGpcAndDntEnabled,
@@ -259,17 +285,19 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.appUpdater.onAppResumed()
+        viewModel.tabManager.onAppForegrounded()
     }
 
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) {
-            viewModel.tabManager.onAppBackgrounded()
+            viewModel.tabManager.onAppBackgrounded(inPipMode = isInPictureInPictureMode)
         }
     }
 
     override fun onDestroy() {
         if (isFinishing) {
+            BootCrashBreaker.markStartupHealthy(this)
             viewModel.tabManager.clearDataOnExitIfConfigured()
         }
         super.onDestroy()

@@ -1,5 +1,6 @@
 package com.asmo.browser.ui
 
+import android.view.Gravity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -48,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,14 +65,17 @@ import com.asmo.browser.engine.FluidMotionStyle
 import com.asmo.browser.engine.HomeGradientPreset
 import com.asmo.browser.engine.LucentGlassIntensity
 import com.asmo.browser.engine.SearchEngine
+import com.asmo.browser.engine.TabHibernationPolicy
 import com.asmo.browser.shield.ShieldState
 import com.asmo.browser.ui.components.AsmoIcons
 import com.asmo.browser.ui.components.OneUiPullTitleSpacer
 import com.asmo.browser.ui.components.rememberOneUiHeaderController
 import com.asmo.browser.ui.theme.GeistFontFamily
+import com.asmo.browser.ui.theme.LocalLucentHardwareBlurEnabled
 import com.asmo.browser.ui.theme.LocalLucentPalette
 import com.asmo.browser.ui.theme.LocalLucentPrivateMode
 import com.asmo.browser.ui.theme.LocalLucentVisualConfig
+import com.asmo.browser.ui.theme.LucentBlurredDialog
 import com.asmo.browser.ui.theme.LucentCapsule
 import com.asmo.browser.ui.theme.LucentCircleButton
 import com.asmo.browser.ui.theme.LucentDialogSurface
@@ -99,6 +104,9 @@ fun SettingsScreen(
     onSelectMotionStyle: (FluidMotionStyle) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onToggleVideoAssistant: (Boolean) -> Unit,
+    onToggleBatterySaverMode: (Boolean) -> Unit,
+    onSelectTabHibernationPolicy: (TabHibernationPolicy) -> Unit,
+    onToggleLightweightAdBlockMode: (Boolean) -> Unit,
     onOpenSecurityPrivacy: () -> Unit,
     onToggleShieldEnabled: (Boolean) -> Unit,
     onRemovePausedShieldDomain: (String) -> Unit,
@@ -346,6 +354,55 @@ fun SettingsScreen(
                             onCheckedChange = {
                                 haptics(HapticFeedbackType.TextHandleMove)
                                 onToggleVideoAssistant(it)
+                            },
+                        )
+                    }
+                }
+
+                // 3b. Performance & Battery Optimization
+                item(key = "performance_battery") {
+                    SettingsGroupCard(title = "PERFORMANCE & BATTERY") {
+                        SettingsSwitchRow(
+                            title = "Battery Saver Mode",
+                            subtitle = "Immediately hibernate background tabs, disable hardware window blurs, and enforce reduced motion",
+                            checked = preferences.batterySaverMode,
+                            activeAccent = activeAccent,
+                            onCheckedChange = {
+                                haptics(HapticFeedbackType.TextHandleMove)
+                                onToggleBatterySaverMode(it)
+                            },
+                        )
+
+                        SettingsDivider()
+
+                        SettingsSegmentLabel("Background Tab Hibernation")
+                        SettingsSegmentedPill(
+                            options = TabHibernationPolicy.entries.map { it to it.label },
+                            selected = preferences.tabHibernationPolicy,
+                            activeAccent = activeAccent,
+                            onSelect = {
+                                haptics(HapticFeedbackType.TextHandleMove)
+                                onSelectTabHibernationPolicy(it)
+                            },
+                        )
+                        Text(
+                            text = preferences.tabHibernationPolicy.description,
+                            fontFamily = GeistFontFamily,
+                            fontSize = 11.5.sp,
+                            color = palette.secondaryText,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+
+                        SettingsDivider()
+
+                        SettingsSwitchRow(
+                            title = "Lightweight Ad-Blocking Mode",
+                            subtitle = "Apply pure CSS cosmetic hiding + pop-up protection without JS fetch/XHR interception for maximum scroll speed",
+                            checked = preferences.lightweightAdBlockMode,
+                            activeAccent = activeAccent,
+                            onCheckedChange = {
+                                haptics(HapticFeedbackType.TextHandleMove)
+                                onToggleLightweightAdBlockMode(it)
                             },
                         )
                     }
@@ -777,11 +834,7 @@ fun SettingsScreen(
             }
         }
 
-        AnimatedVisibility(
-            visible = showPausedSitesDialog,
-            enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)),
-            exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)),
-        ) {
+        if (showPausedSitesDialog) {
             PausedShieldSitesDialog(
                 pausedDomains = shieldState.pausedDomains.sorted(),
                 activeAccent = activeAccent,
@@ -791,11 +844,7 @@ fun SettingsScreen(
             )
         }
 
-        AnimatedVisibility(
-            visible = showClearDataDialog,
-            enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)),
-            exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)),
-        ) {
+        if (showClearDataDialog) {
             val summary = remember(showClearDataDialog) { onInspectClearData() }
             ClearBrowsingDataDialog(
                 summary = summary,
@@ -1096,26 +1145,20 @@ private fun PausedShieldSitesDialog(
     onDismiss: () -> Unit,
 ) {
     val palette = LocalLucentPalette.current
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.popoverScrim)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            )
-            .padding(horizontal = 24.dp),
-        contentAlignment = Alignment.Center,
+    val isPrivateMode = LocalLucentPrivateMode.current
+    val hwBlurActive = LocalLucentHardwareBlurEnabled.current
+    val dialogWidth = (LocalConfiguration.current.screenWidthDp.dp - 44.dp).coerceIn(280.dp, 380.dp)
+
+    LucentBlurredDialog(
+        onDismissRequest = onDismiss,
+        cornerRadiusDp = 28.dp,
+        gravity = Gravity.CENTER,
+        useBlurBehind = true,
+        dimAmount = 0.28f,
     ) {
         LucentDialogSurface(
-            modifier = Modifier
-                .widthIn(max = 380.dp)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                ),
+            fillColorOverride = palette.adaptiveSurfaceFill(isPrivateMode, elevated = true, hardwareBlurActive = hwBlurActive),
+            modifier = Modifier.width(dialogWidth),
         ) {
             Column(
                 modifier = Modifier
@@ -1229,6 +1272,9 @@ private fun ClearBrowsingDataDialog(
     onDismiss: () -> Unit,
 ) {
     val palette = LocalLucentPalette.current
+    val isPrivateMode = LocalLucentPrivateMode.current
+    val hwBlurActive = LocalLucentHardwareBlurEnabled.current
+    val dialogWidth = (LocalConfiguration.current.screenWidthDp.dp - 44.dp).coerceIn(280.dp, 390.dp)
     var clearHistory by remember { mutableStateOf(true) }
     var clearCookies by remember { mutableStateOf(true) }
     var clearCache by remember { mutableStateOf(true) }
@@ -1244,26 +1290,16 @@ private fun ClearBrowsingDataDialog(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.popoverScrim)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            )
-            .padding(horizontal = 24.dp),
-        contentAlignment = Alignment.Center,
+    LucentBlurredDialog(
+        onDismissRequest = onDismiss,
+        cornerRadiusDp = 28.dp,
+        gravity = Gravity.CENTER,
+        useBlurBehind = true,
+        dimAmount = 0.28f,
     ) {
         LucentDialogSurface(
-            modifier = Modifier
-                .widthIn(max = 390.dp)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                ),
+            fillColorOverride = palette.adaptiveSurfaceFill(isPrivateMode, elevated = true, hardwareBlurActive = hwBlurActive),
+            modifier = Modifier.width(dialogWidth),
         ) {
             Column(
                 modifier = Modifier

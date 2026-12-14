@@ -134,15 +134,22 @@ class HomeShortcutStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun loadShortcuts(): List<HomeShortcut> {
-        if (!prefs.contains(KEY_SHORTCUTS_JSON)) {
-            return HomeShortcutDefaults.LIST
+        return runCatching {
+            if (!prefs.contains(KEY_SHORTCUTS_JSON)) {
+                return@runCatching HomeShortcutDefaults.LIST
+            }
+            val raw = prefs.getString(KEY_SHORTCUTS_JSON, null)
+            HomeShortcutCodec.deserialize(raw) ?: HomeShortcutDefaults.LIST
+        }.getOrElse {
+            runCatching { prefs.edit().remove(KEY_SHORTCUTS_JSON).apply() }
+            HomeShortcutDefaults.LIST
         }
-        val raw = prefs.getString(KEY_SHORTCUTS_JSON, null)
-        return HomeShortcutCodec.deserialize(raw) ?: HomeShortcutDefaults.LIST
     }
 
     fun saveShortcuts(shortcuts: List<HomeShortcut>) {
-        prefs.edit().putString(KEY_SHORTCUTS_JSON, HomeShortcutCodec.serialize(shortcuts)).apply()
+        runCatching {
+            prefs.edit().putString(KEY_SHORTCUTS_JSON, HomeShortcutCodec.serialize(shortcuts)).apply()
+        }
     }
 
     private companion object {
