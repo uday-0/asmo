@@ -635,10 +635,51 @@ object WebPageJsScripts {
             window.__asmoStrictTrackerLast = tTotal;
             var ext = window.__asmoPendingExternalUri || '';
             window.__asmoPendingExternalUri = '';
-            return JSON.stringify({ p: pDelta, t: tDelta, ext: ext });
+            var dl = window.__asmoPendingDownload || '';
+            window.__asmoPendingDownload = '';
+            return JSON.stringify({ p: pDelta, t: tDelta, ext: ext, dl: dl });
           } catch (_e) {
             return '';
           }
         })();
     """.trimIndent()
+
+    val INSTALL_DOWNLOAD_LINK_LISTENER_JS = """
+        (function() {
+          if (window.__asmoDownloadLinkInstalled) return;
+          window.__asmoDownloadLinkInstalled = true;
+          var dlExtRe = /\.(pdf|zip|apk|mp3|mp4|png|jpe?g|webp|docx?|xlsx?|pptx?|csv|wav|flac|aac|m4a|ogg|mkv|webm|mov|tar\.gz|tgz|tar|gz|7z|rar|dmg|exe|iso|epub|torrent)$/i;
+          document.addEventListener('click', function(ev) {
+            try {
+              if (!ev || ev.defaultPrevented) return;
+              var t = ev.target;
+              var link = t && t.closest ? t.closest('a[href]') : null;
+              if (!link) return;
+              var rawHref = link.href || link.getAttribute('href') || '';
+              if (!/^https?:\/\//i.test(rawHref)) return;
+              var hasDownloadAttr = link.hasAttribute('download');
+              var cleanPath = rawHref.split('#')[0].split('?')[0];
+              if (!hasDownloadAttr && !dlExtRe.test(cleanPath)) return;
+              ev.preventDefault();
+              ev.stopPropagation();
+              var suggested = (link.getAttribute('download') || '').trim();
+              var ck = '';
+              try {
+                if (new URL(rawHref).origin === window.location.origin) {
+                  ck = document.cookie || '';
+                }
+              } catch (_e) {}
+              window.__asmoPendingDownload = JSON.stringify({
+                u: rawHref,
+                fn: suggested,
+                ref: window.location.href || '',
+                ck: ck
+              });
+            } catch (_e) {}
+          }, true);
+        })();
+    """.trimIndent()
+
+    const val READ_PENDING_DOWNLOAD_CALL =
+        "(function(){var d=window.__asmoPendingDownload||'';window.__asmoPendingDownload='';return d;})()"
 }

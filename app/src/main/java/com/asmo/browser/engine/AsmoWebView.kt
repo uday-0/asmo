@@ -38,6 +38,7 @@ class AsmoWebView : WPEView {
         get() = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
 
     var onBarSignal: ((WebBarSignal) -> Unit)? = null
+    var onTapEventCheck: (() -> Unit)? = null
     var onScrollIdle: (() -> Unit)? = null
     var onLongPressWindowReached: (() -> Unit)? = null
 
@@ -436,6 +437,7 @@ class AsmoWebView : WPEView {
         activeInputConnection = null
         cachedSurfaceView = null
         onBarSignal = null
+        onTapEventCheck = null
         onScrollIdle = null
         onLongPressWindowReached = null
         mainHandler.removeCallbacks(delayedScrollIdle)
@@ -576,6 +578,7 @@ class AsmoWebView : WPEView {
             }
             if (showKeyboardIfEditable && !rawEngineModeEnabled) {
                 onBarSignal?.invoke(WebBarSignal.COLLAPSE_CONTENT_TAP)
+                onTapEventCheck?.invoke()
             }
         }
     }

@@ -66,6 +66,7 @@ class MainActivity : FragmentActivity() {
             val updateState by viewModel.appUpdater.uiState.collectAsState()
             val historyEntries by viewModel.tabManager.historyEntries.collectAsState()
             val downloadRecords by viewModel.tabManager.downloadRecords.collectAsState()
+            val activeDownloads by viewModel.tabManager.activeDownloads.collectAsState()
             val activeVideoState by viewModel.tabManager.activeVideoState.collectAsState()
             val pendingSslWarning by viewModel.tabManager.pendingSslWarning.collectAsState()
             val pendingExternalAppUri by viewModel.tabManager.pendingExternalAppUri.collectAsState()
@@ -74,10 +75,24 @@ class MainActivity : FragmentActivity() {
             val isInPipMode by isInPipModeFlow.collectAsState()
 
             var secretLockFeedback by remember { mutableStateOf<String?>(null) }
+            var downloadToastMessage by remember { mutableStateOf<String?>(null) }
 
             LaunchedEffect(viewModel.appUpdater) {
                 viewModel.appUpdater.messages.collect { message ->
                     Toast.makeText(this@MainActivity, message, Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            LaunchedEffect(viewModel.tabManager) {
+                viewModel.tabManager.downloadEvents.collect { msg ->
+                    downloadToastMessage = msg
+                }
+            }
+
+            LaunchedEffect(downloadToastMessage) {
+                if (downloadToastMessage != null) {
+                    delay(2500L)
+                    downloadToastMessage = null
                 }
             }
 
@@ -169,6 +184,8 @@ class MainActivity : FragmentActivity() {
                     updateState = updateState,
                     historyEntries = historyEntries,
                     downloadRecords = downloadRecords,
+                    activeDownloads = activeDownloads,
+                    downloadToastMessage = downloadToastMessage,
                     activeVideoState = activeVideoState,
                     pendingSslWarning = pendingSslWarning,
                     pendingExternalAppUri = pendingExternalAppUri,
@@ -191,9 +208,15 @@ class MainActivity : FragmentActivity() {
                     onDeleteHistoryEntry = viewModel.tabManager::deleteHistoryEntry,
                     onClearAllHistory = viewModel.tabManager::clearAllHistory,
                     onRefreshDownloads = viewModel.tabManager::refreshDownloads,
-                    onOpenDownload = { record ->
-                        if (!viewModel.tabManager.openDownload(record)) {
+                    onOpenDownload = { item ->
+                        if (!viewModel.tabManager.openDownload(item)) {
                             Toast.makeText(this@MainActivity, "No app available to open this file.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onCancelDownload = viewModel.tabManager::cancelDownload,
+                    onRetryDownload = { item ->
+                        if (viewModel.tabManager.retryDownload(item) == null) {
+                            Toast.makeText(this@MainActivity, "Unable to retry download", Toast.LENGTH_SHORT).show()
                         }
                     },
                     onDeleteDownload = viewModel.tabManager::deleteDownload,
@@ -213,9 +236,9 @@ class MainActivity : FragmentActivity() {
                     },
                     onCopyText = ::copyTextWithFeedback,
                     onDownloadUrl = { url ->
-                        val record = viewModel.tabManager.enqueueDownload(url)
-                        val msg = if (record != null) "Downloading ${record.fileName}" else "Unable to start download"
-                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                        if (viewModel.tabManager.enqueueDownload(url) == null) {
+                            Toast.makeText(this@MainActivity, "Unable to start download", Toast.LENGTH_SHORT).show()
+                        }
                     },
                     onAddHomeShortcut = viewModel.tabManager::addHomeShortcut,
                     onRemoveHomeShortcut = viewModel.tabManager::removeHomeShortcut,
@@ -245,10 +268,8 @@ class MainActivity : FragmentActivity() {
                     onToggleBatterySaverMode = viewModel.tabManager::setBatterySaverMode,
                     onSelectTabHibernationPolicy = viewModel.tabManager::setTabHibernationPolicy,
                     onToggleLightweightAdBlockMode = viewModel.tabManager::setLightweightAdBlockMode,
-                    onSelectSkiaRendererMode = viewModel.tabManager::setSkiaRendererMode,
                     onToggleHighRefreshRate = viewModel.tabManager::setHighRefreshRateEnabled,
                     onToggleRawEngineMode = viewModel.tabManager::setRawEngineMode,
-                    onRestartForSkiaChange = ::restartAppForSkiaMode,
                     onResetBarCollapseTrigger = viewModel.tabManager::resetActiveBarCollapseTrigger,
                     onSelectSmartAntiTracking = viewModel.tabManager::setSmartAntiTrackingMode,
                     onToggleHttpsFirst = viewModel.tabManager::setHttpsFirstMode,
@@ -349,17 +370,6 @@ class MainActivity : FragmentActivity() {
                 window.isFrameRatePowerSavingsBalanced = !enabled
             }
         }
-    }
-
-    private fun restartAppForSkiaMode() {
-        BootCrashBreaker.markStartupHealthy(this)
-        val launchComponent = packageManager.getLaunchIntentForPackage(packageName)?.component
-        if (launchComponent != null) {
-            val restartIntent = Intent.makeRestartActivityTask(launchComponent)
-            startActivity(restartIntent)
-        }
-        finishAffinity()
-        Runtime.getRuntime().exit(0)
     }
 
     override fun onStop() {

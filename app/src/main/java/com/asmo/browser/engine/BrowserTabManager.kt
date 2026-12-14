@@ -4,8 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.view.View
 import com.asmo.browser.config.AppConfig
-import com.asmo.browser.downloads.DownloadRecord
-import com.asmo.browser.downloads.DownloadsRepository
+import com.asmo.browser.downloads.AsmoDownloadManager
+import com.asmo.browser.downloads.DownloadItem
 import com.asmo.browser.history.HistoryEntry
 import com.asmo.browser.history.HistoryRepository
 import com.asmo.browser.shield.ShieldRuleRepository
@@ -15,6 +15,7 @@ import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -47,7 +48,7 @@ class BrowserTabManager(
     private val shortcutStore = HomeShortcutStore(appContext)
     private val shieldRepository = ShieldRuleRepository(appContext)
     private val historyRepository = HistoryRepository(appContext)
-    private val downloadsRepository = DownloadsRepository(appContext)
+    private val downloadManager = AsmoDownloadManager(appContext, scope)
     private val sessionStore = SessionStore(appContext)
     private val sessions = mutableMapOf<String, TabSession>()
     private val mruTabOrder = mutableListOf<String>()
@@ -57,7 +58,9 @@ class BrowserTabManager(
     val workspaceState: StateFlow<BrowserWorkspaceState> = _workspaceState.asStateFlow()
 
     val historyEntries: StateFlow<List<HistoryEntry>> = historyRepository.entries
-    val downloadRecords: StateFlow<List<DownloadRecord>> = downloadsRepository.records
+    val downloadRecords: StateFlow<List<DownloadItem>> = downloadManager.downloads
+    val activeDownloads: StateFlow<List<DownloadItem>> = downloadManager.activeDownloads
+    val downloadEvents: SharedFlow<String> = downloadManager.events
 
     private val _activeVideoState = MutableStateFlow(WebVideoState())
     val activeVideoState: StateFlow<WebVideoState> = _activeVideoState.asStateFlow()
@@ -524,6 +527,7 @@ class BrowserTabManager(
 
     fun onAppForegrounded() {
         activeController()?.resumePollingIfActive()
+        downloadManager.refreshStatuses()
     }
 
     fun setAutoLockSecretOnLeave(enabled: Boolean) {
@@ -683,12 +687,6 @@ class BrowserTabManager(
         broadcastRuntimePolicy(reapplyShield = true)
     }
 
-    fun setSkiaRendererMode(mode: SkiaRendererMode) {
-        if (_workspaceState.value.preferences.skiaRendererMode == mode) return
-        preferencesStore.saveSkiaRendererMode(mode)
-        _workspaceState.update { it.copy(preferences = it.preferences.copy(skiaRendererMode = mode)) }
-    }
-
     fun setHighRefreshRateEnabled(enabled: Boolean) {
         if (_workspaceState.value.preferences.highRefreshRateEnabled == enabled) return
         preferencesStore.saveHighRefreshRateEnabled(enabled)
@@ -774,20 +772,50 @@ class BrowserTabManager(
     }
 
     // Downloads
-    fun enqueueDownload(url: String, suggestedFileName: String? = null): DownloadRecord? {
-        return downloadsRepository.enqueueDownload(url, suggestedFileName)
+    fun enqueueDownload(
+        url: String,
+        suggestedFileName: String? = null,
+        referer: String? = null,
+        userAgent: String? = null,
+        cookieHeader: String? = null,
+    ): DownloadItem? {
+        val state = _workspaceState.value
+        val activeTab = state.activeTab
+        val resolvedReferer = if (!state.isPrivateMode) {
+            referer ?: activeTab?.url?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        val resolvedUa = userAgent ?: getActiveWebView()?.settings?.userAgentString
+        val resolvedCookie = if (!state.isPrivateMode) cookieHeader else null
+        return downloadManager.enqueueDownload(
+            url = url,
+            suggestedFileName = suggestedFileName,
+            referer = resolvedReferer,
+            userAgent = resolvedUa,
+            cookieHeader = resolvedCookie,
+        )
     }
 
     fun refreshDownloads() {
-        downloadsRepository.refreshStatuses()
+        downloadManager.refreshStatuses()
     }
 
-    fun openDownload(record: DownloadRecord): Boolean {
-        return downloadsRepository.openDownload(record)
+    fun openDownload(item: DownloadItem): Boolean {
+        return downloadManager.openDownload(item)
     }
 
-    fun deleteDownload(record: DownloadRecord) {
-        downloadsRepository.deleteDownload(record)
+    fun cancelDownload(item: DownloadItem) {
+        downloadManager.cancelDownload(item)
+    }
+
+    fun retryDownload(item: DownloadItem): DownloadItem? {
+        val resolvedUa = getActiveWebView()?.settings?.userAgentString
+        return downloadManager.retryDownload(item, userAgent = resolvedUa)
+    }
+
+    fun deleteDownload(item: DownloadItem) {
+        downloadManager.deleteDownload(item)
     }
 
     // Find in Page
@@ -1262,6 +1290,7 @@ class BrowserTabManager(
 
     fun destroyAll() {
         sessions.keys.toList().forEach { destroySession(it) }
+        downloadManager.destroy()
         runCatching { sharedWpeContext?.destroy() }
         sharedWpeContext = null
     }
@@ -1382,8 +1411,14 @@ class BrowserTabManager(
         controller.onPageVisited = { visitedUrl, visitedTitle ->
             historyRepository.recordVisit(visitedUrl, visitedTitle, isPrivate)
         }
-        controller.onDownloadRequested = { dlUrl ->
-            downloadsRepository.enqueueDownload(dlUrl)
+        controller.onDownloadRequested = { req ->
+            downloadManager.enqueueDownload(
+                url = req.url,
+                suggestedFileName = req.suggestedFileName,
+                referer = if (isPrivate) null else req.referer,
+                userAgent = req.userAgent,
+                cookieHeader = if (isPrivate) null else req.cookieHeader,
+            )
         }
         controller.onContextMenuRequested = { menu ->
             if (_workspaceState.value.activeTabId == tab.id) {

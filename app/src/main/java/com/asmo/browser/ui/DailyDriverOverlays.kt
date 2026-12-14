@@ -315,6 +315,17 @@ fun LinkContextMenuSheet(
                         }
                         rowDividerIfNeeded()
                         ContextSheetRow(
+                            icon = AsmoIcons.Download,
+                            label = "Download Link",
+                            ink = primaryInk,
+                            onClick = {
+                                haptics(HapticFeedbackType.TextHandleMove)
+                                onDismiss()
+                                onDownloadUrl(linkUrl)
+                            },
+                        )
+                        rowDividerIfNeeded()
+                        ContextSheetRow(
                             icon = AsmoIcons.Share,
                             label = "Share Link",
                             ink = primaryInk,

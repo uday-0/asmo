@@ -74,7 +74,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.asmo.browser.downloads.DownloadRecord
+import com.asmo.browser.downloads.DownloadItem
 import com.asmo.browser.engine.AppThemeMode
 import com.asmo.browser.engine.AsmoWebView
 import com.asmo.browser.engine.BookmarkEntry
@@ -92,7 +92,6 @@ import com.asmo.browser.engine.PendingSslWarning
 import com.asmo.browser.engine.PendingWebContextMenu
 import com.asmo.browser.engine.ProfileIconKey
 import com.asmo.browser.engine.SearchEngine
-import com.asmo.browser.engine.SkiaRendererMode
 import com.asmo.browser.engine.SmartAntiTrackingMode
 import com.asmo.browser.engine.TabHibernationPolicy
 import com.asmo.browser.engine.WebBarSignal
@@ -108,6 +107,7 @@ import com.asmo.browser.ui.theme.LocalLucentBackdropState
 import com.asmo.browser.ui.theme.LocalLucentPalette
 import com.asmo.browser.ui.theme.LocalLucentPrivateMode
 import com.asmo.browser.ui.theme.LocalLucentVisualConfig
+import com.asmo.browser.ui.theme.LucentCapsule
 import com.asmo.browser.ui.theme.LucentCircleButton
 import com.asmo.browser.ui.theme.LucentMotion
 import com.asmo.browser.ui.theme.rememberLucentHapticTrigger
@@ -371,7 +371,9 @@ fun BrowserScreen(
     workspaceState: BrowserWorkspaceState,
     updateState: UpdateUiState,
     historyEntries: List<HistoryEntry>,
-    downloadRecords: List<DownloadRecord>,
+    downloadRecords: List<DownloadItem>,
+    activeDownloads: List<DownloadItem>,
+    downloadToastMessage: String?,
     activeVideoState: WebVideoState,
     pendingSslWarning: PendingSslWarning?,
     pendingExternalAppUri: String?,
@@ -394,8 +396,10 @@ fun BrowserScreen(
     onDeleteHistoryEntry: (String) -> Unit,
     onClearAllHistory: () -> Unit,
     onRefreshDownloads: () -> Unit,
-    onOpenDownload: (DownloadRecord) -> Unit,
-    onDeleteDownload: (DownloadRecord) -> Unit,
+    onOpenDownload: (DownloadItem) -> Unit,
+    onCancelDownload: (DownloadItem) -> Unit,
+    onRetryDownload: (DownloadItem) -> Unit,
+    onDeleteDownload: (DownloadItem) -> Unit,
     onFindInPage: (String, Int, (Int, Int) -> Unit) -> Unit,
     onClearFindInPage: () -> Unit,
     onDismissContextMenu: () -> Unit,
@@ -433,10 +437,8 @@ fun BrowserScreen(
     onToggleBatterySaverMode: (Boolean) -> Unit,
     onSelectTabHibernationPolicy: (TabHibernationPolicy) -> Unit,
     onToggleLightweightAdBlockMode: (Boolean) -> Unit,
-    onSelectSkiaRendererMode: (SkiaRendererMode) -> Unit,
     onToggleHighRefreshRate: (Boolean) -> Unit,
     onToggleRawEngineMode: (Boolean) -> Unit,
-    onRestartForSkiaChange: () -> Unit,
     onResetBarCollapseTrigger: () -> Unit,
     onSelectSmartAntiTracking: (SmartAntiTrackingMode) -> Unit,
     onToggleHttpsFirst: (Boolean) -> Unit,
@@ -1199,9 +1201,11 @@ fun BrowserScreen(
                 SettingsScreen(
                     preferences = workspaceState.preferences,
                     shieldState = workspaceState.shieldState,
+                    activeDownloads = activeDownloads,
                     profileCount = workspaceState.profiles.size,
                     historyCount = historyEntries.size,
                     downloadsCount = downloadRecords.size,
+                    onCancelDownload = onCancelDownload,
                     onSelectSearchEngine = onSelectSearchEngine,
                     onSelectAppThemeMode = onSelectAppThemeMode,
                     onToggleDarkModeForWebsites = onToggleDarkModeForWebsites,
@@ -1217,10 +1221,8 @@ fun BrowserScreen(
                     onToggleBatterySaverMode = onToggleBatterySaverMode,
                     onSelectTabHibernationPolicy = onSelectTabHibernationPolicy,
                     onToggleLightweightAdBlockMode = onToggleLightweightAdBlockMode,
-                    onSelectSkiaRendererMode = onSelectSkiaRendererMode,
                     onToggleHighRefreshRate = onToggleHighRefreshRate,
                     onToggleRawEngineMode = onToggleRawEngineMode,
-                    onRestartForSkiaChange = onRestartForSkiaChange,
                     onOpenSecurityPrivacy = { isSecurityPrivacyOpen = true },
                     onToggleShieldEnabled = onToggleShieldEnabled,
                     onRemovePausedShieldDomain = onRemovePausedShieldDomain,
@@ -1324,6 +1326,8 @@ fun BrowserScreen(
                     records = downloadRecords,
                     onRefreshStatuses = onRefreshDownloads,
                     onOpenDownload = onOpenDownload,
+                    onCancelDownload = onCancelDownload,
+                    onRetryDownload = onRetryDownload,
                     onDeleteDownload = onDeleteDownload,
                     onClose = { isDownloadsOpen = false },
                 )
@@ -1461,6 +1465,48 @@ fun BrowserScreen(
                     onConfirmOpen = { onConfirmExternalApp(pendingExternalAppUri) },
                     onDismiss = onDismissExternalApp,
                 )
+            }
+
+            // Crisp frosted Lucent download feedback toast
+            AnimatedVisibility(
+                visible = downloadToastMessage != null && !isInPipMode,
+                enter = fadeIn(LucentMotion.bubblySpring(visualConfig.motionStyle)) +
+                    slideInVertically(LucentMotion.bubblySpring(visualConfig.motionStyle)) { it / 2 } +
+                    scaleIn(LucentMotion.bubblySpring(visualConfig.motionStyle), initialScale = 0.92f),
+                exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                    slideOutVertically(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 2 },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 92.dp),
+            ) {
+                LucentCapsule(
+                    elevated = true,
+                    modifier = Modifier.height(44.dp),
+                ) {
+                    androidx.compose.foundation.layout.Row(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = AsmoIcons.Download,
+                            contentDescription = null,
+                            tint = palette.activeAccent(workspaceState.isPrivateMode),
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Text(
+                            text = downloadToastMessage.orEmpty(),
+                            fontFamily = GeistFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp,
+                            color = palette.primaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
 
             // GitHub Releases Self-Updater Lucent Dialog

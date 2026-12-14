@@ -176,39 +176,6 @@ enum class TabHibernationPolicy(
     }
 }
 
-enum class SkiaRendererMode(
-    val wireKey: String,
-    val label: String,
-    val shortLabel: String,
-    val description: String,
-) {
-    GPU_SINGLE_THREAD(
-        wireKey = "gpu_single_thread",
-        label = "GPU Single-Thread (Recommended)",
-        shortLabel = "GPU 1-Thread",
-        description = "Sets WEBKIT_SKIA_GPU_PAINTING_THREADS=0 to eliminate multi-threaded Skia GPU jank.",
-    ),
-    CPU_WORKERS(
-        wireKey = "cpu_workers",
-        label = "CPU Workers",
-        shortLabel = "CPU Workers",
-        description = "Sets WEBKIT_SKIA_ENABLE_CPU_RENDERING=1 to paint smoothly with CPU tile workers.",
-    ),
-    ENGINE_DEFAULT(
-        wireKey = "engine_default",
-        label = "Engine Default",
-        shortLabel = "Default",
-        description = "Leaves stock WPE WebKit 0.3.3 Skia threading environment variables unset.",
-    ),
-    ;
-
-    companion object {
-        fun fromWireKey(key: String?): SkiaRendererMode {
-            return entries.firstOrNull { it.wireKey.equals(key, ignoreCase = true) } ?: GPU_SINGLE_THREAD
-        }
-    }
-}
-
 data class PrivacyStatsState(
     val trackersStrippedCount: Long = 0L,
     val popupsBlockedCount: Long = 0L,
@@ -261,7 +228,6 @@ data class BrowserPreferencesState(
     val batterySaverMode: Boolean = false,
     val tabHibernationPolicy: TabHibernationPolicy = TabHibernationPolicy.SMART,
     val lightweightAdBlockMode: Boolean = false,
-    val skiaRendererMode: SkiaRendererMode = SkiaRendererMode.GPU_SINGLE_THREAD,
     val highRefreshRateEnabled: Boolean = true,
     val rawEngineMode: Boolean = false,
 )

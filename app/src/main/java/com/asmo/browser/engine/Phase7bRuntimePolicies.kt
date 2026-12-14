@@ -1,7 +1,5 @@
 package com.asmo.browser.engine
 
-import android.system.Os
-
 enum class BottomBarState {
     EXPANDED_BAR,
     COLLAPSED_PILL,
@@ -73,51 +71,6 @@ object BottomBarCollapseStateMachine {
             }
 
             BottomBarEvent.NavigatedHomeOrNewTab -> BottomBarState.EXPANDED_BAR
-        }
-    }
-}
-
-data class SkiaEnvSpec(
-    val gpuPaintingThreads: String?,
-    val enableCpuRendering: String?,
-)
-
-object SkiaRuntimeConfig {
-    const val ENV_SKIA_GPU_THREADS = "WEBKIT_SKIA_GPU_PAINTING_THREADS"
-    const val ENV_SKIA_CPU_RENDERING = "WEBKIT_SKIA_ENABLE_CPU_RENDERING"
-
-    fun envSpecFor(mode: SkiaRendererMode): SkiaEnvSpec {
-        return when (mode) {
-            SkiaRendererMode.GPU_SINGLE_THREAD -> SkiaEnvSpec(
-                gpuPaintingThreads = "0",
-                enableCpuRendering = null,
-            )
-            SkiaRendererMode.CPU_WORKERS -> SkiaEnvSpec(
-                gpuPaintingThreads = null,
-                enableCpuRendering = "1",
-            )
-            SkiaRendererMode.ENGINE_DEFAULT -> SkiaEnvSpec(
-                gpuPaintingThreads = null,
-                enableCpuRendering = null,
-            )
-        }
-    }
-
-    fun applyToProcess(mode: SkiaRendererMode) {
-        val spec = envSpecFor(mode)
-        runCatching {
-            if (spec.gpuPaintingThreads != null) {
-                Os.setenv(ENV_SKIA_GPU_THREADS, spec.gpuPaintingThreads, true)
-            } else {
-                Os.unsetenv(ENV_SKIA_GPU_THREADS)
-            }
-        }
-        runCatching {
-            if (spec.enableCpuRendering != null) {
-                Os.setenv(ENV_SKIA_CPU_RENDERING, spec.enableCpuRendering, true)
-            } else {
-                Os.unsetenv(ENV_SKIA_CPU_RENDERING)
-            }
         }
     }
 }

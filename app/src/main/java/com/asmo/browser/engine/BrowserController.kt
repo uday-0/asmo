@@ -41,6 +41,14 @@ data class PendingWebContextMenu(
     val text: String = "",
 )
 
+data class DownloadRequestPayload(
+    val url: String,
+    val suggestedFileName: String? = null,
+    val referer: String? = null,
+    val userAgent: String? = null,
+    val cookieHeader: String? = null,
+)
+
 data class WebPageRuntimePolicy(
     val searchEngine: SearchEngine = SearchEngine.GOOGLE,
     val viewportMode: BottomBarViewportMode = BottomBarViewportMode.SMART_FLOATING,
@@ -113,7 +121,7 @@ class BrowserController(
 
     var onPageVisualReady: (() -> Unit)? = null
     var onPageVisited: ((url: String, title: String) -> Unit)? = null
-    var onDownloadRequested: ((url: String) -> Unit)? = null
+    var onDownloadRequested: ((DownloadRequestPayload) -> Unit)? = null
     var onContextMenuRequested: ((PendingWebContextMenu) -> Unit)? = null
     var onShieldBlockedDelta: ((Long) -> Unit)? = null
     var onTrackersStrippedDelta: ((Long) -> Unit)? = null
@@ -185,6 +193,11 @@ class BrowserController(
                     checkLongPressContextNow(view)
                 }
             }
+            asmoView.onTapEventCheck = {
+                if (!isDestroyed && wpeView === view && !_state.value.isHomeScreen && !runtimePolicy.rawEngineMode) {
+                    pollPendingDownloadOnTap(view)
+                }
+            }
             asmoView.onScrollIdle = {
                 if (!isDestroyed && wpeView === view && !_state.value.isHomeScreen && !runtimePolicy.rawEngineMode) {
                     pollBlockedAdsCountIfDue(view)
@@ -225,6 +238,8 @@ class BrowserController(
                         applyVisualAndLayoutPolicies(view)
                         val auxBootstrap = buildString {
                             append(WebPageJsScripts.INSTALL_LONG_PRESS_LISTENER_JS)
+                            append('\n')
+                            append(WebPageJsScripts.INSTALL_DOWNLOAD_LINK_LISTENER_JS)
                             if (runtimePolicy.videoAssistantEnabled) {
                                 append('\n')
                                 append(VideoAssistantJsBridge.INSTALL_VIDEO_EVENTS_JS)
@@ -439,6 +454,7 @@ class BrowserController(
         onVideoStateChanged?.invoke(_videoState.value)
         (view as? AsmoWebView)?.let {
             it.onBarSignal = null
+            it.onTapEventCheck = null
             it.onLongPressWindowReached = null
             it.onScrollIdle = null
         }
@@ -484,6 +500,7 @@ class BrowserController(
         }
         (view as? AsmoWebView)?.let {
             it.onBarSignal = null
+            it.onTapEventCheck = null
             it.onLongPressWindowReached = null
             it.onScrollIdle = null
         }
@@ -679,8 +696,14 @@ class BrowserController(
             }
             return
         }
-        if (com.asmo.browser.downloads.DownloadsRepository.looksLikeDownloadableFileUrl(url)) {
-            onDownloadRequested?.invoke(url)
+        if (com.asmo.browser.downloads.AsmoDownloadManager.looksLikeDownloadableFileUrl(url)) {
+            onDownloadRequested?.invoke(
+                DownloadRequestPayload(
+                    url = url,
+                    referer = _state.value.currentUrl.takeIf { it.isNotBlank() },
+                    userAgent = wpeView?.settings?.userAgentString,
+                ),
+            )
             return
         }
         val processed = PrivacyUrlProcessor.processNavigationUrl(
@@ -932,6 +955,7 @@ class BrowserController(
         onVideoStateChanged = null
         (wpeView as? AsmoWebView)?.let {
             it.onBarSignal = null
+            it.onTapEventCheck = null
             it.onLongPressWindowReached = null
             it.onScrollIdle = null
         }
@@ -1032,26 +1056,32 @@ class BrowserController(
         }
     }
 
+    private fun pollPendingDownloadOnTap(view: WPEView) {
+        if (runtimePolicy.rawEngineMode) return
+        safeEvalJs(view, WebPageJsScripts.READ_PENDING_DOWNLOAD_CALL) { raw ->
+            val unwrapped = unwrapJsString(raw) ?: return@safeEvalJs
+            handleDownloadJsonPayload(view, unwrapped)
+        }
+    }
+
     private fun pollPrivacyAndVideoTick(view: WPEView) {
         if (runtimePolicy.rawEngineMode) return
         safeEvalJs(view, WebPageJsScripts.READ_PRIVACY_EVENTS_JS) { raw ->
-            val clean = raw?.trim()?.let { str ->
-                if (str.startsWith("\"") && str.endsWith("\"")) {
-                    runCatching { JSONObject("{\"v\":$str}").getString("v") }.getOrNull()
-                } else {
-                    str
-                }
-            } ?: return@safeEvalJs
+            val clean = unwrapJsString(raw) ?: return@safeEvalJs
             if (!clean.startsWith("{")) return@safeEvalJs
             runCatching {
                 val obj = JSONObject(clean)
                 val popups = obj.optLong("p", 0L)
                 val trackers = obj.optLong("t", 0L)
                 val ext = obj.optString("ext", "").trim()
+                val dl = obj.optString("dl", "").trim()
                 if (popups > 0L) onPopupsBlockedDelta?.invoke(popups)
                 if (trackers > 0L) onTrackersStrippedDelta?.invoke(trackers)
                 if (ext.isNotEmpty() && runtimePolicy.askBeforeExternalApps) {
                     onExternalAppRequested?.invoke(ext)
+                }
+                if (dl.isNotEmpty()) {
+                    handleDownloadJsonPayload(view, dl)
                 }
             }
         }
@@ -1112,6 +1142,37 @@ class BrowserController(
             }
         }
         return null
+    }
+
+    private fun unwrapJsString(raw: String?): String? {
+        val str = raw?.trim() ?: return null
+        if (str.isEmpty() || str == "null") return null
+        return if (str.startsWith("\"") && str.endsWith("\"")) {
+            runCatching { JSONObject("{\"v\":$str}").getString("v") }.getOrNull()
+        } else {
+            str
+        }
+    }
+
+    private fun handleDownloadJsonPayload(view: WPEView, rawJson: String) {
+        if (!rawJson.startsWith("{")) return
+        runCatching {
+            val obj = JSONObject(rawJson)
+            val url = obj.optString("u", "").trim()
+            if (url.isBlank()) return
+            val suggested = obj.optString("fn", "").trim().ifBlank { null }
+            val referer = obj.optString("ref", "").trim().ifBlank { null }
+            val cookie = obj.optString("ck", "").trim().ifBlank { null }
+            onDownloadRequested?.invoke(
+                DownloadRequestPayload(
+                    url = url,
+                    suggestedFileName = suggested,
+                    referer = referer,
+                    userAgent = view.settings.userAgentString,
+                    cookieHeader = cookie,
+                ),
+            )
+        }
     }
 
     private fun resolveActiveUrl(view: WPEView, fallbackUrl: String?): String? {

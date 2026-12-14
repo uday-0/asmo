@@ -54,9 +54,6 @@ class BrowserPreferencesStore(context: Context) {
                 prefs.getString(KEY_TAB_HIBERNATION_POLICY, null),
             ),
             lightweightAdBlockMode = prefs.getBoolean(KEY_LIGHTWEIGHT_ADBLOCK_MODE, false),
-            skiaRendererMode = SkiaRendererMode.fromWireKey(
-                prefs.getString(KEY_SKIA_RENDERER_MODE, null),
-            ),
             highRefreshRateEnabled = prefs.getBoolean(KEY_HIGH_REFRESH_RATE, true),
             rawEngineMode = prefs.getBoolean(KEY_RAW_ENGINE_MODE, false),
         )
@@ -190,10 +187,6 @@ class BrowserPreferencesStore(context: Context) {
         prefs.edit().putBoolean(KEY_LIGHTWEIGHT_ADBLOCK_MODE, enabled).apply()
     }
 
-    fun saveSkiaRendererMode(mode: SkiaRendererMode) {
-        prefs.edit().putString(KEY_SKIA_RENDERER_MODE, mode.wireKey).commit()
-    }
-
     fun saveHighRefreshRateEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_HIGH_REFRESH_RATE, enabled).apply()
     }
@@ -323,65 +316,56 @@ class BrowserPreferencesStore(context: Context) {
 
     private fun currentEpochDay(): Long = System.currentTimeMillis() / 86_400_000L
 
-    companion object {
-        private const val PREFS_NAME = "asmo_browser_prefs"
-        private const val KEY_VIEWPORT_MODE = "viewport_mode"
-        private const val KEY_SEARCH_ENGINE = "search_engine"
-        private const val KEY_APP_THEME_MODE = "app_theme_mode"
-        private const val KEY_DARK_MODE_WEBSITES = "dark_mode_websites"
-        private const val KEY_USE_WEBSITE_DARK_THEME = "use_website_dark_theme"
-        private const val KEY_WEB_DARK_INTENSITY = "web_dark_intensity"
-        private const val KEY_WEB_DARK_BRIGHTNESS = "web_dark_brightness"
-        private const val KEY_PAGE_TEXT_SIZE = "page_text_size"
-        private const val KEY_DESKTOP_DEFAULT_SCALE = "desktop_default_scale"
-        private const val KEY_BLOCK_POPUPS = "block_popups"
-        private const val KEY_ENABLE_JAVASCRIPT = "enable_javascript"
-        private const val KEY_BOOKMARKS_JSON = "bookmarks_json"
+    private companion object {
+        const val PREFS_NAME = "asmo_browser_prefs"
+        const val KEY_VIEWPORT_MODE = "viewport_mode"
+        const val KEY_SEARCH_ENGINE = "search_engine"
+        const val KEY_APP_THEME_MODE = "app_theme_mode"
+        const val KEY_DARK_MODE_WEBSITES = "dark_mode_websites"
+        const val KEY_USE_WEBSITE_DARK_THEME = "use_website_dark_theme"
+        const val KEY_WEB_DARK_INTENSITY = "web_dark_intensity"
+        const val KEY_WEB_DARK_BRIGHTNESS = "web_dark_brightness"
+        const val KEY_PAGE_TEXT_SIZE = "page_text_size"
+        const val KEY_DESKTOP_DEFAULT_SCALE = "desktop_default_scale"
+        const val KEY_BLOCK_POPUPS = "block_popups"
+        const val KEY_ENABLE_JAVASCRIPT = "enable_javascript"
+        const val KEY_BOOKMARKS_JSON = "bookmarks_json"
 
         // Phase 5 Visuals & Motion
-        private const val KEY_HOME_GRADIENT_PRESET = "home_gradient_preset"
-        private const val KEY_GLASS_INTENSITY = "lucent_glass_intensity"
-        private const val KEY_FLUID_MOTION_STYLE = "fluid_motion_style"
-        private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
-        private const val KEY_FLOATING_BAR_LIVE_BLUR = "floating_bar_live_blur"
+        const val KEY_HOME_GRADIENT_PRESET = "home_gradient_preset"
+        const val KEY_GLASS_INTENSITY = "lucent_glass_intensity"
+        const val KEY_FLUID_MOTION_STYLE = "fluid_motion_style"
+        const val KEY_HAPTICS_ENABLED = "haptics_enabled"
+        const val KEY_FLOATING_BAR_LIVE_BLUR = "floating_bar_live_blur"
 
         // Phase 5 Secret Mode
-        private const val KEY_LOCK_SECRET_MODE = "lock_secret_mode"
-        private const val KEY_AUTO_LOCK_SECRET_ON_LEAVE = "auto_lock_secret_on_leave"
-        private const val KEY_BLOCK_SECRET_SCREENSHOTS = "block_secret_screenshots"
-        private const val KEY_AUTO_CLEAR_SECRET_ON_CLOSE = "auto_clear_secret_on_close"
+        const val KEY_LOCK_SECRET_MODE = "lock_secret_mode"
+        const val KEY_AUTO_LOCK_SECRET_ON_LEAVE = "auto_lock_secret_on_leave"
+        const val KEY_BLOCK_SECRET_SCREENSHOTS = "block_secret_screenshots"
+        const val KEY_AUTO_CLEAR_SECRET_ON_CLOSE = "auto_clear_secret_on_close"
 
         // Phase 5 Security & Privacy
-        private const val KEY_SMART_ANTI_TRACKING = "smart_anti_tracking"
-        private const val KEY_HTTPS_FIRST_MODE = "https_first_mode"
-        private const val KEY_GPC_AND_DNT = "gpc_and_dnt_enabled"
-        private const val KEY_BLOCK_AUTO_REDIRECTS = "block_auto_redirects"
-        private const val KEY_ASK_EXTERNAL_APPS = "ask_before_external_apps"
-        private const val KEY_CLEAR_DATA_ON_EXIT = "clear_data_on_exit"
-        private const val KEY_STAT_TRACKERS_STRIPPED = "stat_trackers_stripped"
-        private const val KEY_STAT_POPUPS_BLOCKED = "stat_popups_blocked"
-        private const val KEY_STAT_HTTPS_UPGRADES = "stat_https_upgrades"
-        private const val KEY_STAT_DAILY_BUCKETS_JSON = "stat_daily_buckets_json"
+        const val KEY_SMART_ANTI_TRACKING = "smart_anti_tracking"
+        const val KEY_HTTPS_FIRST_MODE = "https_first_mode"
+        const val KEY_GPC_AND_DNT = "gpc_and_dnt_enabled"
+        const val KEY_BLOCK_AUTO_REDIRECTS = "block_auto_redirects"
+        const val KEY_ASK_EXTERNAL_APPS = "ask_before_external_apps"
+        const val KEY_CLEAR_DATA_ON_EXIT = "clear_data_on_exit"
+        const val KEY_STAT_TRACKERS_STRIPPED = "stat_trackers_stripped"
+        const val KEY_STAT_POPUPS_BLOCKED = "stat_popups_blocked"
+        const val KEY_STAT_HTTPS_UPGRADES = "stat_https_upgrades"
+        const val KEY_STAT_DAILY_BUCKETS_JSON = "stat_daily_buckets_json"
 
         // Phase 5 Useful Features
-        private const val KEY_VIDEO_ASSISTANT_ENABLED = "video_assistant_enabled"
+        const val KEY_VIDEO_ASSISTANT_ENABLED = "video_assistant_enabled"
 
         // Phase 7 Performance & Battery
-        private const val KEY_BATTERY_SAVER_MODE = "battery_saver_mode"
-        private const val KEY_TAB_HIBERNATION_POLICY = "tab_hibernation_policy"
-        private const val KEY_LIGHTWEIGHT_ADBLOCK_MODE = "lightweight_adblock_mode"
+        const val KEY_BATTERY_SAVER_MODE = "battery_saver_mode"
+        const val KEY_TAB_HIBERNATION_POLICY = "tab_hibernation_policy"
+        const val KEY_LIGHTWEIGHT_ADBLOCK_MODE = "lightweight_adblock_mode"
 
-        // Phase 7B Skia, 120Hz & Raw Engine
-        private const val KEY_SKIA_RENDERER_MODE = "skia_renderer_mode"
-        private const val KEY_HIGH_REFRESH_RATE = "high_refresh_rate"
-        private const val KEY_RAW_ENGINE_MODE = "raw_engine_mode"
-
-        @JvmStatic
-        fun readSkiaRendererModeBlocking(context: Context): SkiaRendererMode {
-            val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            return SkiaRendererMode.fromWireKey(
-                runCatching { sp.getString(KEY_SKIA_RENDERER_MODE, null) }.getOrNull(),
-            )
-        }
+        // Phase 7B 120Hz & Raw Engine
+        const val KEY_HIGH_REFRESH_RATE = "high_refresh_rate"
+        const val KEY_RAW_ENGINE_MODE = "raw_engine_mode"
     }
 }

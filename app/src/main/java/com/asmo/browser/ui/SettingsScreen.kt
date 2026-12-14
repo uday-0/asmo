@@ -2,8 +2,17 @@ package com.asmo.browser.ui
 
 import android.view.Gravity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +26,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -55,9 +65,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.asmo.browser.AsmoApplication
 import com.asmo.browser.BuildConfig
 import com.asmo.browser.config.AppConfig
+import com.asmo.browser.downloads.DownloadItem
 import com.asmo.browser.engine.AppThemeMode
 import com.asmo.browser.engine.BottomBarViewportMode
 import com.asmo.browser.engine.BrowserPreferencesState
@@ -66,7 +76,6 @@ import com.asmo.browser.engine.FluidMotionStyle
 import com.asmo.browser.engine.HomeGradientPreset
 import com.asmo.browser.engine.LucentGlassIntensity
 import com.asmo.browser.engine.SearchEngine
-import com.asmo.browser.engine.SkiaRendererMode
 import com.asmo.browser.engine.TabHibernationPolicy
 import com.asmo.browser.shield.ShieldState
 import com.asmo.browser.ui.components.AsmoIcons
@@ -92,9 +101,11 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     preferences: BrowserPreferencesState,
     shieldState: ShieldState,
+    activeDownloads: List<DownloadItem>,
     profileCount: Int,
     historyCount: Int,
     downloadsCount: Int,
+    onCancelDownload: (DownloadItem) -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
     onSelectAppThemeMode: (AppThemeMode) -> Unit,
     onToggleDarkModeForWebsites: (Boolean) -> Unit,
@@ -110,10 +121,8 @@ fun SettingsScreen(
     onToggleBatterySaverMode: (Boolean) -> Unit,
     onSelectTabHibernationPolicy: (TabHibernationPolicy) -> Unit,
     onToggleLightweightAdBlockMode: (Boolean) -> Unit,
-    onSelectSkiaRendererMode: (SkiaRendererMode) -> Unit,
     onToggleHighRefreshRate: (Boolean) -> Unit,
     onToggleRawEngineMode: (Boolean) -> Unit,
-    onRestartForSkiaChange: () -> Unit,
     onOpenSecurityPrivacy: () -> Unit,
     onToggleShieldEnabled: (Boolean) -> Unit,
     onRemovePausedShieldDomain: (String) -> Unit,
@@ -225,6 +234,30 @@ fun SettingsScreen(
                     .fillMaxWidth()
                     .weight(1f),
             ) {
+                // 0. Pinned Active Downloads Card (hidden automatically when idle)
+                item(key = "active_downloads_pinned") {
+                    AnimatedVisibility(
+                        visible = activeDownloads.isNotEmpty(),
+                        enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                            expandVertically(LucentMotion.snappySpring(visualConfig.motionStyle)),
+                        exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                            shrinkVertically(LucentMotion.snappySpring(visualConfig.motionStyle)),
+                    ) {
+                        PinnedActiveDownloadsCard(
+                            activeDownloads = activeDownloads,
+                            activeAccent = activeAccent,
+                            onViewAll = {
+                                haptics(HapticFeedbackType.TextHandleMove)
+                                onOpenDownloads()
+                            },
+                            onCancelDownload = { item ->
+                                haptics(HapticFeedbackType.TextHandleMove)
+                                onCancelDownload(item)
+                            },
+                        )
+                    }
+                }
+
                 // 1. Security & Privacy Hub Shortcut
                 item(key = "security_privacy_hub") {
                     SettingsGroupCard(title = "SECURITY & PRIVACY") {
@@ -436,69 +469,6 @@ fun SettingsScreen(
 
                         SettingsDivider()
 
-                        SettingsSegmentLabel("WPE Skia Renderer Mode")
-                        SettingsSegmentedPill(
-                            options = SkiaRendererMode.entries.map { it to it.shortLabel },
-                            selected = preferences.skiaRendererMode,
-                            activeAccent = activeAccent,
-                            onSelect = {
-                                haptics(HapticFeedbackType.TextHandleMove)
-                                onSelectSkiaRendererMode(it)
-                            },
-                        )
-                        Text(
-                            text = preferences.skiaRendererMode.description,
-                            fontFamily = GeistFontFamily,
-                            fontSize = 11.5.sp,
-                            color = palette.secondaryText,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
-
-                        AnimatedVisibility(
-                            visible = preferences.skiaRendererMode != AsmoApplication.appliedSkiaRendererMode,
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 6.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(activeAccent.copy(alpha = 0.13f))
-                                    .border(0.75.dp, activeAccent.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Text(
-                                    text = "Restart required to apply Skia env setting",
-                                    fontFamily = GeistFontFamily,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 12.sp,
-                                    color = palette.primaryText,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(activeAccent)
-                                        .clickable {
-                                            haptics(HapticFeedbackType.LongPress)
-                                            onRestartForSkiaChange()
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                                ) {
-                                    Text(
-                                        text = "Restart Asmo to Apply",
-                                        fontFamily = GeistFontFamily,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 11.5.sp,
-                                        color = palette.onActiveAccent(isPrivateMode),
-                                    )
-                                }
-                            }
-                        }
-
-                        SettingsDivider()
-
                         SettingsSwitchRow(
                             title = "Lightweight Ad-Blocking Mode",
                             subtitle = "Apply pure CSS cosmetic hiding + pop-up protection without JS fetch/XHR interception for maximum scroll speed",
@@ -514,7 +484,7 @@ fun SettingsScreen(
 
                         SettingsSwitchRow(
                             title = "Raw Engine Mode (Zero JS / Zero Blur)",
-                            subtitle = "Diagnostic toggle: disable all injected JS & blur overlays to test pure WPEView + Skia scrolling",
+                            subtitle = "Diagnostic toggle: disable all injected JS & blur overlays to test raw WPEView scrolling",
                             checked = preferences.rawEngineMode,
                             activeAccent = activeAccent,
                             onCheckedChange = {
@@ -1692,6 +1662,195 @@ fun PercentStepperPill(
                 tint = palette.primaryText.copy(alpha = if (canIncrease) 1f else 0.30f),
                 modifier = Modifier.size(16.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun PinnedActiveDownloadsCard(
+    activeDownloads: List<DownloadItem>,
+    activeAccent: Color,
+    onViewAll: () -> Unit,
+    onCancelDownload: (DownloadItem) -> Unit,
+) {
+    val palette = LocalLucentPalette.current
+    LucentSettingsCardSurface(
+        modifier = Modifier.fillMaxWidth(),
+        elevation = 8.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = AsmoIcons.Download,
+                    contentDescription = null,
+                    tint = activeAccent,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = "Downloading",
+                    fontFamily = GeistFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.5.sp,
+                    color = palette.primaryText,
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(activeAccent.copy(alpha = 0.14f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = "${activeDownloads.size} active",
+                        style = TextStyle(
+                            fontFamily = GeistFontFamily,
+                            fontFeatureSettings = "tnum",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp,
+                            color = activeAccent,
+                        ),
+                    )
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(palette.subtleControlFill)
+                        .clickable(onClick = onViewAll)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = "View All",
+                        fontFamily = GeistFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        color = activeAccent,
+                    )
+                }
+            }
+
+            activeDownloads.forEachIndexed { idx, item ->
+                if (idx > 0) {
+                    SettingsDivider()
+                }
+                val frac = item.progressFraction
+                val animatedFraction by animateFloatAsState(
+                    targetValue = (frac ?: 0f).coerceIn(0f, 1f),
+                    animationSpec = tween(durationMillis = 280),
+                    label = "settingsDlProgress_${item.id}",
+                )
+                val pctLabel = item.progressPercent?.let { "$it%" } ?: "..."
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = item.fileName,
+                                fontFamily = GeistFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.5.sp,
+                                color = palette.primaryText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = pctLabel,
+                                style = TextStyle(
+                                    fontFamily = GeistFontFamily,
+                                    fontFeatureSettings = "tnum",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    color = activeAccent,
+                                ),
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                                .background(palette.subtleControlFill),
+                        ) {
+                            if (frac != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(animatedFraction.coerceAtLeast(0.03f))
+                                        .fillMaxHeight()
+                                        .clip(CircleShape)
+                                        .background(activeAccent),
+                                )
+                            } else {
+                                val infinite = rememberInfiniteTransition(label = "settingsDlInd_${item.id}")
+                                val pos by infinite.animateFloat(
+                                    initialValue = 0f,
+                                    targetValue = 1f,
+                                    animationSpec = infiniteRepeatable(
+                                        animation = tween(durationMillis = 1050, easing = LinearEasing),
+                                        repeatMode = RepeatMode.Reverse,
+                                    ),
+                                    label = "settingsDlIndPos_${item.id}",
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.32f + pos * 0.48f)
+                                        .fillMaxHeight()
+                                        .clip(CircleShape)
+                                        .background(activeAccent.copy(alpha = 0.72f)),
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = item.formattedProgressSummary,
+                            style = TextStyle(
+                                fontFamily = GeistFontFamily,
+                                fontFeatureSettings = "tnum",
+                                fontSize = 11.5.sp,
+                                color = palette.secondaryText,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(palette.subtleControlFill)
+                            .clickable { onCancelDownload(item) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = AsmoIcons.Close,
+                            contentDescription = "Cancel download",
+                            tint = palette.primaryText,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 }

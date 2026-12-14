@@ -1,6 +1,6 @@
 package com.asmo.browser.engine
 
-import com.asmo.browser.downloads.DownloadsRepository
+import com.asmo.browser.downloads.AsmoDownloadManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -85,12 +85,12 @@ class SessionStoreCodecTest {
 
     @Test
     fun `download url detector identifies direct file downloads without false positives`() {
-        assertTrue(DownloadsRepository.looksLikeDownloadableFileUrl("https://example.com/spec/guide.pdf"))
-        assertTrue(DownloadsRepository.looksLikeDownloadableFileUrl("https://github.com/uday-0/asmo/releases/download/v1/asmo.apk?raw=1"))
-        assertTrue(DownloadsRepository.looksLikeDownloadableFileUrl("https://cdn.site.com/archive.zip"))
+        assertTrue(AsmoDownloadManager.looksLikeDownloadableFileUrl("https://example.com/spec/guide.pdf"))
+        assertTrue(AsmoDownloadManager.looksLikeDownloadableFileUrl("https://github.com/uday-0/asmo/releases/download/v1/asmo.apk?raw=1"))
+        assertTrue(AsmoDownloadManager.looksLikeDownloadableFileUrl("https://cdn.site.com/archive.zip"))
 
-        assertFalse(DownloadsRepository.looksLikeDownloadableFileUrl("https://m.youtube.com/watch?v=dQw4w9WgXcQ"))
-        assertFalse(DownloadsRepository.looksLikeDownloadableFileUrl("https://www.amazon.in/s?k=headphones"))
-        assertFalse(DownloadsRepository.looksLikeDownloadableFileUrl("https://www.reddit.com/r/androiddev/"))
+        assertFalse(AsmoDownloadManager.looksLikeDownloadableFileUrl("https://m.youtube.com/watch?v=dQw4w9WgXcQ"))
+        assertFalse(AsmoDownloadManager.looksLikeDownloadableFileUrl("https://www.amazon.in/s?k=headphones"))
+        assertFalse(AsmoDownloadManager.looksLikeDownloadableFileUrl("https://www.reddit.com/r/androiddev/"))
     }
 }

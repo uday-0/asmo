@@ -3,32 +3,10 @@ package com.asmo.browser.engine
 import com.asmo.browser.ui.theme.LucentVisualConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class Phase7bPolishTests {
-
-    @Test
-    fun `skia renderer mode defaults to single threaded gpu and maps env vars cleanly`() {
-        assertEquals(SkiaRendererMode.GPU_SINGLE_THREAD, BrowserPreferencesState().skiaRendererMode)
-        assertEquals(SkiaRendererMode.GPU_SINGLE_THREAD, SkiaRendererMode.fromWireKey(null))
-        assertEquals(SkiaRendererMode.GPU_SINGLE_THREAD, SkiaRendererMode.fromWireKey("unknown_mode"))
-        assertEquals(SkiaRendererMode.CPU_WORKERS, SkiaRendererMode.fromWireKey("cpu_workers"))
-        assertEquals(SkiaRendererMode.ENGINE_DEFAULT, SkiaRendererMode.fromWireKey("engine_default"))
-
-        val gpuSpec = SkiaRuntimeConfig.envSpecFor(SkiaRendererMode.GPU_SINGLE_THREAD)
-        assertEquals("0", gpuSpec.gpuPaintingThreads)
-        assertNull(gpuSpec.enableCpuRendering)
-
-        val cpuSpec = SkiaRuntimeConfig.envSpecFor(SkiaRendererMode.CPU_WORKERS)
-        assertNull(cpuSpec.gpuPaintingThreads)
-        assertEquals("1", cpuSpec.enableCpuRendering)
-
-        val defaultSpec = SkiaRuntimeConfig.envSpecFor(SkiaRendererMode.ENGINE_DEFAULT)
-        assertNull(defaultSpec.gpuPaintingThreads)
-        assertNull(defaultSpec.enableCpuRendering)
-    }
 
     @Test
     fun `high refresh rate policy respects battery saver and selects max refresh mode matching resolution`() {
