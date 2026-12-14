@@ -8,6 +8,7 @@ composeBom = "2026.06.01"
 coroutines = "1.11.0"
 wpeview = "0.3.3"
 junit = "4.13.2"
+biometric = "1.1.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -22,6 +23,7 @@ androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "u
 androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
 androidx-compose-material-icons-core = { group = "androidx.compose.material", name = "material-icons-core" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
+androidx-biometric = { group = "androidx.biometric", name = "biometric", version.ref = "biometric" }
 wpeview = { group = "org.wpewebkit.wpeview", name = "wpeview", version.ref = "wpeview" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 

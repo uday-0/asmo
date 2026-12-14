@@ -35,7 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,8 +48,10 @@ import com.asmo.browser.ui.PageScaleStepperPill
 import com.asmo.browser.ui.theme.GeistFontFamily
 import com.asmo.browser.ui.theme.LocalLucentPalette
 import com.asmo.browser.ui.theme.LocalLucentPrivateMode
+import com.asmo.browser.ui.theme.LocalLucentVisualConfig
 import com.asmo.browser.ui.theme.LucentDialogSurface
 import com.asmo.browser.ui.theme.LucentMotion
+import com.asmo.browser.ui.theme.rememberLucentHapticTrigger
 
 @Composable
 fun MoreActionsMenu(
@@ -65,13 +67,15 @@ fun MoreActionsMenu(
     onToggleDesktopMode: () -> Unit,
     onChangePageScale: (Int) -> Unit,
     onSharePage: () -> Unit,
+    onOpenSecurityHub: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLucentPalette.current
     val isPrivateMode = LocalLucentPrivateMode.current
+    val visualConfig = LocalLucentVisualConfig.current
     val activeAccent = palette.activeAccent(isPrivateMode)
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberLucentHapticTrigger()
     val canShare = activeTab != null && !activeTab.isHomeScreen && activeTab.url.isNotBlank()
     val currentScale = activeTab?.pageScalePercent ?: AppConfig.DEFAULT_PAGE_SCALE_PERCENT
     val activeHost = activeTab?.takeIf { !it.isHomeScreen && it.url.isNotBlank() }?.let {
@@ -100,15 +104,15 @@ fun MoreActionsMenu(
         ) {
             AnimatedVisibility(
                 visible = visible,
-                enter = fadeIn(LucentMotion.snappySpring()) +
+                enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
                     scaleIn(
-                        animationSpec = LucentMotion.bubblySpring(),
+                        animationSpec = LucentMotion.bubblySpring(visualConfig.motionStyle),
                         initialScale = 0.80f,
                         transformOrigin = TransformOrigin(0.92f, 0.96f),
                     ),
-                exit = fadeOut(LucentMotion.snappySpring()) +
+                exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)) +
                     scaleOut(
-                        animationSpec = LucentMotion.snappySpring(),
+                        animationSpec = LucentMotion.snappySpring(visualConfig.motionStyle),
                         targetScale = 0.84f,
                         transformOrigin = TransformOrigin(0.92f, 0.96f),
                     ),
@@ -132,7 +136,7 @@ fun MoreActionsMenu(
                                 .padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            // Prominent 1-tap Asmo Shield status & site pause/unblock toggle
+                            // Prominent 1-tap Asmo Shield status + Privacy Hub link + site toggle
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -144,10 +148,10 @@ fun MoreActionsMenu(
                                             palette.subtleControlFill
                                         },
                                     )
-                                    .clickable(enabled = isSiteShieldInteractive) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onToggleSiteShield()
+                                    .clickable {
+                                        haptics(HapticFeedbackType.TextHandleMove)
                                         onDismiss()
+                                        onOpenSecurityHub()
                                     }
                                     .padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -160,15 +164,26 @@ fun MoreActionsMenu(
                                 )
                                 Spacer(modifier = Modifier.size(11.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Asmo Shield",
-                                        fontFamily = GeistFontFamily,
-                                        color = palette.primaryText,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
+                                            text = "Asmo Shield",
+                                            fontFamily = GeistFontFamily,
+                                            color = palette.primaryText,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Icon(
+                                            imageVector = AsmoIcons.ChevronRight,
+                                            contentDescription = "Open Security & Privacy Hub",
+                                            tint = palette.secondaryText,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    }
                                     Text(
                                         text = when {
                                             !shieldState.enabled -> "Shield Off · ${shieldState.totalBlockedCount} total"
@@ -176,10 +191,13 @@ fun MoreActionsMenu(
                                             isSitePaused -> "Shield Paused on $activeHost"
                                             else -> "Shield Active · ${activeTab?.blockedAdsCount ?: 0} blocked"
                                         },
-                                        fontFamily = GeistFontFamily,
-                                        color = if (isSiteShieldSwitchChecked) activeAccent else palette.secondaryText,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Medium,
+                                        style = TextStyle(
+                                            fontFamily = GeistFontFamily,
+                                            fontFeatureSettings = "tnum",
+                                            color = if (isSiteShieldSwitchChecked) activeAccent else palette.secondaryText,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -189,7 +207,7 @@ fun MoreActionsMenu(
                                         checked = isSiteShieldSwitchChecked,
                                         enabled = shieldState.enabled,
                                         onCheckedChange = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            haptics(HapticFeedbackType.TextHandleMove)
                                             onToggleSiteShield()
                                             onDismiss()
                                         },
@@ -300,7 +318,7 @@ fun MoreActionsMenu(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            haptics(HapticFeedbackType.TextHandleMove)
                                             onToggleDesktopMode()
                                         }
                                         .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -324,7 +342,7 @@ fun MoreActionsMenu(
                                     Switch(
                                         checked = activeTab?.isDesktopMode == true,
                                         onCheckedChange = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            haptics(HapticFeedbackType.TextHandleMove)
                                             onToggleDesktopMode()
                                         },
                                         colors = SwitchDefaults.colors(
@@ -361,7 +379,7 @@ fun MoreActionsMenu(
                                     PageScaleStepperPill(
                                         scalePercent = currentScale,
                                         onChangeScale = { next ->
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            haptics(HapticFeedbackType.TextHandleMove)
                                             onChangePageScale(next)
                                         },
                                     )

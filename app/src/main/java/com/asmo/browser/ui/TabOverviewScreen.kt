@@ -15,6 +15,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -83,7 +84,6 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -94,20 +94,22 @@ import androidx.compose.ui.unit.sp
 import com.asmo.browser.engine.BrowserProfile
 import com.asmo.browser.engine.BrowserTab
 import com.asmo.browser.engine.BrowserWorkspaceState
+import com.asmo.browser.engine.HomeGradientPreset
 import com.asmo.browser.ui.components.AsmoIcons
-import com.asmo.browser.ui.components.GeometricProfileIcon
 import com.asmo.browser.ui.components.MenuRowItem
 import com.asmo.browser.ui.components.OneUiHeaderController
 import com.asmo.browser.ui.components.OneUiPullTitleSpacer
+import com.asmo.browser.ui.components.ProfileBadgeIcon
 import com.asmo.browser.ui.components.rememberOneUiHeaderController
 import com.asmo.browser.ui.theme.GeistFontFamily
 import com.asmo.browser.ui.theme.LocalLucentBackdropState
 import com.asmo.browser.ui.theme.LocalLucentPalette
+import com.asmo.browser.ui.theme.LocalLucentVisualConfig
 import com.asmo.browser.ui.theme.LucentCapsule
 import com.asmo.browser.ui.theme.LucentCircleButton
 import com.asmo.browser.ui.theme.LucentDialogSurface
 import com.asmo.browser.ui.theme.LucentMotion
-import com.asmo.browser.ui.theme.lucentBackdropSource
+import com.asmo.browser.ui.theme.rememberLucentHapticTrigger
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -116,22 +118,25 @@ import kotlin.math.abs
 fun OverviewAmbientBackdrop(
     activeTab: BrowserTab?,
     activeProfile: BrowserProfile,
+    gradientPreset: HomeGradientPreset = HomeGradientPreset.LUMINOUS_PASTEL,
     isPrivateMode: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLucentPalette.current
+    val visualConfig = LocalLucentVisualConfig.current
     val scrimColor by animateColorAsState(
         targetValue = palette.overviewBackdropScrim(isPrivateMode),
-        animationSpec = LucentMotion.snappySpring(),
+        animationSpec = LucentMotion.snappySpring(visualConfig.motionStyle),
         label = "overviewBackdropScrim",
     )
 
     Box(modifier = modifier.fillMaxSize()) {
-        val previewBitmap = activeTab?.previewBitmap
+        val previewBitmap = activeTab?.previewBitmap?.takeUnless { it.isRecycled }
         if (activeTab?.isHomeScreen != false || previewBitmap == null) {
             HomeScreenCanvas(
                 isPrivateMode = isPrivateMode,
                 activeProfile = activeProfile,
+                gradientPreset = gradientPreset,
                 modifier = Modifier
                     .fillMaxSize()
                     .blur(32.dp),
@@ -170,11 +175,12 @@ fun TabOverviewScreen(
     onOpenManageProfiles: () -> Unit,
     onOpenBookmarks: () -> Unit,
     onOpenSettings: () -> Unit,
+    onRequestUnlockSecret: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLucentPalette.current
-    val backdropState = LocalLucentBackdropState.current
-    val haptics = LocalHapticFeedback.current
+    val visualConfig = LocalLucentVisualConfig.current
+    val haptics = rememberLucentHapticTrigger()
     val density = LocalDensity.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -209,10 +215,10 @@ fun TabOverviewScreen(
         }
     }
 
-    val ambientTint = if (workspaceState.isPrivateMode) {
-        palette.privateAccent
-    } else {
-        Color(activeProfile.accentTint)
+    val ambientTint = when {
+        workspaceState.isPrivateMode -> palette.privateAccent
+        visualConfig.colorfulTabAccents -> Color(activeProfile.accentTint)
+        else -> palette.accent
     }
 
     val statusBarTopDp = with(density) {
@@ -228,22 +234,29 @@ fun TabOverviewScreen(
     ) {
         // Full-bleed feathered 2-column grid (pulls smoothly down with One UI expand header!)
         Box(modifier = Modifier.fillMaxSize()) {
+            val isLockedSecretSpace = workspaceState.isPrivateMode && workspaceState.isSecretLocked
             AnimatedContent(
                 targetState = Triple(
                     workspaceState.isPrivateMode,
                     workspaceState.activeProfileId,
-                    filteredTabs.isEmpty(),
+                    if (isLockedSecretSpace) "locked" else if (filteredTabs.isEmpty()) "empty" else "grid",
                 ),
                 transitionSpec = {
-                    (fadeIn(LucentMotion.snappySpring()) +
-                        scaleIn(LucentMotion.snappySpring(), initialScale = 0.96f)) togetherWith
-                        (fadeOut(LucentMotion.snappySpring()) +
-                            scaleOut(LucentMotion.snappySpring(), targetScale = 0.98f))
+                    (fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                        scaleIn(LucentMotion.snappySpring(visualConfig.motionStyle), initialScale = 0.96f)) togetherWith
+                        (fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                            scaleOut(LucentMotion.snappySpring(visualConfig.motionStyle), targetScale = 0.98f))
                 },
                 modifier = Modifier.fillMaxSize(),
                 label = "lucentOverviewContent",
-            ) { (isPrivate, _, isEmpty) ->
-                if (isEmpty) {
+            ) { (isPrivate, _, modeTag) ->
+                if (modeTag == "locked") {
+                    SecretModeLockedOverlay(
+                        onUnlockClick = onRequestUnlockSecret,
+                        onSwitchToPersonal = { onSetPrivateMode(false) },
+                        modifier = Modifier.padding(bottom = 86.dp),
+                    )
+                } else if (modeTag == "empty") {
                     OverviewEmptyState(
                         isPrivateMode = isPrivate,
                         hasSearchQuery = searchQuery.isNotBlank(),
@@ -321,17 +334,18 @@ fun TabOverviewScreen(
                                 tab = tab,
                                 isActive = isActive,
                                 accentColor = ambientTint,
+                                gradientPreset = workspaceState.preferences.homeGradientPreset,
                                 onSelect = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    haptics(HapticFeedbackType.TextHandleMove)
                                     onSelectTab(tab.id)
                                 },
                                 onClose = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    haptics(HapticFeedbackType.TextHandleMove)
                                     onCloseTab(tab.id)
                                 },
                                 modifier = Modifier.animateItem(
-                                    fadeInSpec = LucentMotion.snappySpring(),
-                                    placementSpec = LucentMotion.gridReflowSpring(),
+                                    fadeInSpec = LucentMotion.snappySpring(visualConfig.motionStyle),
+                                    placementSpec = LucentMotion.gridReflowSpring(visualConfig.motionStyle),
                                     fadeOutSpec = tween(durationMillis = 110, easing = FastOutLinearInEasing),
                                 ),
                             )
@@ -499,17 +513,17 @@ fun TabOverviewScreen(
             isPrivateMode = workspaceState.isPrivateMode,
             normalTabCount = workspaceState.activeProfileTabCount,
             onSyncDevicesClick = {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                haptics(HapticFeedbackType.TextHandleMove)
                 showSyncToast = true
             },
             onSetPrivateMode = { enabled ->
                 if (workspaceState.isPrivateMode != enabled) {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    haptics(HapticFeedbackType.TextHandleMove)
                 }
                 onSetPrivateMode(enabled)
             },
             onCreateNewTab = {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                haptics(HapticFeedbackType.TextHandleMove)
                 onCreateNewTab()
             },
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -609,7 +623,7 @@ private fun OverviewHeaderMorphMenu(
                             )
                             MenuRowItem(
                                 icon = AsmoIcons.Trash,
-                                label = if (isPrivateMode) "Close All Private Tabs" else "Close All Tabs",
+                                label = if (isPrivateMode) "Close All Secret Tabs" else "Close All Tabs",
                                 tint = palette.destructiveRed,
                                 enabled = hasTabsToClose,
                                 onClick = {
@@ -715,37 +729,36 @@ private fun ProfileSelectorPill(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLucentPalette.current
+    val visualConfig = LocalLucentVisualConfig.current
     val tint = Color(profile.accentTint)
 
     LucentCapsule(
         onClick = onClick,
         elevated = expanded,
-        glowIntensity = if (expanded) 0.45f else 0f,
+        borderColorOverride = if (expanded || visualConfig.colorfulTabAccents) {
+            tint.copy(alpha = if (expanded) 0.55f else 0.28f)
+        } else {
+            null
+        },
+        glowIntensity = if (expanded) 0.55f else 0.14f,
         modifier = modifier.height(46.dp),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp),
+            modifier = Modifier.padding(start = 10.dp, end = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .background(tint.copy(alpha = 0.18f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                GeometricProfileIcon(
-                    iconKey = profile.iconKey,
-                    tint = tint,
-                    modifier = Modifier.size(15.dp),
-                )
-            }
+            ProfileBadgeIcon(
+                iconKey = profile.iconKey,
+                accentTint = profile.accentTint,
+                badgeSize = 27.dp,
+                iconSize = 15.dp,
+            )
             Text(
                 text = profile.name,
                 fontFamily = GeistFontFamily,
                 color = palette.primaryText,
-                fontSize = 16.sp,
+                fontSize = 15.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -769,6 +782,7 @@ private fun TabPreviewCard(
     tab: BrowserTab,
     isActive: Boolean,
     accentColor: Color,
+    gradientPreset: HomeGradientPreset,
     onSelect: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -862,6 +876,7 @@ private fun TabPreviewCard(
                 FallbackTabPreview(
                     tab = tab,
                     accentColor = accentColor,
+                    gradientPreset = gradientPreset,
                 )
             }
 
@@ -929,27 +944,39 @@ private fun TabPreviewCard(
 private fun FallbackTabPreview(
     tab: BrowserTab,
     accentColor: Color,
+    gradientPreset: HomeGradientPreset,
 ) {
     val palette = LocalLucentPalette.current
 
     if (tab.isHomeScreen) {
-        val colors = when {
-            tab.isPrivate && palette.isDark -> listOf(Color(0xFF282447), Color(0xFF3E2647), Color(0xFF1A2238))
-            tab.isPrivate -> listOf(Color(0xFF8AB4F8), Color(0xFFB4A7F5), Color(0xFFE6A6D6))
-            palette.isDark -> listOf(Color(0xFF254D7D), Color(0xFF3B5A8E), Color(0xFF6B4B77))
-            else -> listOf(Color(0xFF7CC6FE), Color(0xFFA2D2FF), Color(0xFFFFC8DD))
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.linearGradient(
-                        colors = colors,
-                        start = Offset.Zero,
-                        end = Offset(400f, 600f),
-                    ),
-                ),
+        val spec = homeGradientSpecFor(
+            preset = gradientPreset,
+            isPrivateMode = tab.isPrivate,
+            isDark = palette.isDark,
         )
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawRect(
+                brush = Brush.linearGradient(
+                    colors = spec.baseColors,
+                    start = Offset.Zero,
+                    end = Offset(size.width, size.height),
+                ),
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(spec.topBloom, Color.Transparent),
+                    center = Offset(size.width * 0.25f, size.height * 0.22f),
+                    radius = size.maxDimension * 0.72f,
+                ),
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(spec.middleBloom, Color.Transparent),
+                    center = Offset(size.width * 0.80f, size.height * 0.65f),
+                    radius = size.maxDimension * 0.72f,
+                ),
+            )
+        }
         return
     }
 
@@ -1025,16 +1052,28 @@ private fun OverviewEmptyState(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(
-                    imageVector = if (hasSearchQuery) AsmoIcons.Search else if (isPrivateMode) AsmoIcons.PrivateMask else AsmoIcons.Tabs,
-                    contentDescription = null,
-                    tint = palette.activeAccent(isPrivateMode),
-                    modifier = Modifier.size(32.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(palette.activeAccent(isPrivateMode).copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = when {
+                            hasSearchQuery -> AsmoIcons.Search
+                            isPrivateMode -> AsmoIcons.LockClosed
+                            else -> AsmoIcons.Tabs
+                        },
+                        contentDescription = null,
+                        tint = palette.activeAccent(isPrivateMode),
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
                 Text(
                     text = when {
                         hasSearchQuery -> "No Matching Tabs"
-                        isPrivateMode -> "Private Browsing"
+                        isPrivateMode -> "Secret Mode"
                         else -> "No Open Tabs"
                     },
                     fontFamily = GeistFontFamily,
@@ -1045,7 +1084,7 @@ private fun OverviewEmptyState(
                 Text(
                     text = when {
                         hasSearchQuery -> "Try another search phrase or clear your filter."
-                        isPrivateMode -> "Private tabs stay separate from your profile tabs and clear when closed."
+                        isPrivateMode -> "Secret tabs stay separate, block screenshots by default, and can lock with biometrics or PIN."
                         else -> "Tap + below to open a fresh tab."
                     },
                     fontFamily = GeistFontFamily,
@@ -1162,13 +1201,13 @@ private fun OverviewBottomDock(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
-                                imageVector = AsmoIcons.PrivateMask,
+                                imageVector = AsmoIcons.LockClosed,
                                 contentDescription = null,
                                 tint = if (isPrivateMode) palette.privateAccent else palette.secondaryText,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(15.dp),
                             )
                             Text(
-                                text = "Private",
+                                text = "Secret",
                                 fontFamily = GeistFontFamily,
                                 color = if (isPrivateMode) palette.primaryText else palette.secondaryText,
                                 fontSize = 15.sp,
@@ -1192,10 +1231,13 @@ private fun OverviewBottomDock(
                     ) {
                         Text(
                             text = tabsLabel,
-                            fontFamily = GeistFontFamily,
-                            color = if (!isPrivateMode) palette.primaryText else palette.secondaryText,
-                            fontSize = 15.sp,
-                            fontWeight = if (!isPrivateMode) FontWeight.SemiBold else FontWeight.Medium,
+                            style = TextStyle(
+                                fontFamily = GeistFontFamily,
+                                fontFeatureSettings = "tnum",
+                                color = if (!isPrivateMode) palette.primaryText else palette.secondaryText,
+                                fontSize = 15.sp,
+                                fontWeight = if (!isPrivateMode) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
                             maxLines = 1,
                         )
                     }

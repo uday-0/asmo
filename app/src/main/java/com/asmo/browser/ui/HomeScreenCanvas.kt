@@ -24,129 +24,194 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.asmo.browser.engine.BrowserProfile
+import com.asmo.browser.engine.HomeGradientPreset
 import com.asmo.browser.ui.components.AsmoIcons
-import com.asmo.browser.ui.components.GeometricProfileIcon
+import com.asmo.browser.ui.components.ProfileBadgeIcon
 import com.asmo.browser.ui.theme.GeistFontFamily
 import com.asmo.browser.ui.theme.LocalLucentPalette
+
+data class HomeGradientSpec(
+    val baseColors: List<Color>,
+    val topBloom: Color,
+    val middleBloom: Color,
+    val bottomBloom: Color,
+    val previewSwatch: List<Color>,
+)
+
+fun homeGradientSpecFor(
+    preset: HomeGradientPreset,
+    isPrivateMode: Boolean,
+    isDark: Boolean,
+): HomeGradientSpec {
+    if (isPrivateMode) {
+        return if (isDark) {
+            HomeGradientSpec(
+                baseColors = listOf(Color(0xFF4A5CA8), Color(0xFF6B53AE), Color(0xFF9C60A6), Color(0xFF53488C)),
+                topBloom = Color(0x888EA6FF),
+                middleBloom = Color(0x78D89BE8),
+                bottomBloom = Color(0x6684A4FF),
+                previewSwatch = listOf(Color(0xFF5E72C8), Color(0xFFA778E6)),
+            )
+        } else {
+            HomeGradientSpec(
+                baseColors = listOf(Color(0xFFA2C4FF), Color(0xFFC5B4FF), Color(0xFFF3B8DF), Color(0xFFDCC4FF)),
+                topBloom = Color(0xB8BAD2FF),
+                middleBloom = Color(0xB8F8CBEF),
+                bottomBloom = Color(0xA8C8D4FF),
+                previewSwatch = listOf(Color(0xFFA2C4FF), Color(0xFFF3B8DF)),
+            )
+        }
+    }
+
+    return when (preset) {
+        HomeGradientPreset.LUMINOUS_PASTEL -> if (isDark) {
+            HomeGradientSpec(
+                baseColors = listOf(Color(0xFF4B8FE6), Color(0xFF6BA6F8), Color(0xFFC77CAE), Color(0xFF8B639F)),
+                topBloom = Color(0x9080CFFF),
+                middleBloom = Color(0x80F29EC8),
+                bottomBloom = Color(0x6C93BFFF),
+                previewSwatch = listOf(Color(0xFF6BB5FF), Color(0xFFF09EC4)),
+            )
+        } else {
+            HomeGradientSpec(
+                baseColors = listOf(Color(0xFF8FD3FF), Color(0xFFBDE4FF), Color(0xFFFFD6E8), Color(0xFFFFB3D1)),
+                topBloom = Color(0xD0B6ECFF),
+                middleBloom = Color(0xCCFFE5F0),
+                bottomBloom = Color(0xC0FFA8CC),
+                previewSwatch = listOf(Color(0xFF8FD3FF), Color(0xFFFFB3D1)),
+            )
+        }
+
+        HomeGradientPreset.MORNING_SKY -> if (isDark) {
+            HomeGradientSpec(
+                baseColors = listOf(Color(0xFF3E95D8), Color(0xFF65B6EC), Color(0xFF8B9BE3), Color(0xFF5D76BA)),
+                topBloom = Color(0x887EE5FF),
+                middleBloom = Color(0x75B2C2FF),
+                bottomBloom = Color(0x667EC9FF),
+                previewSwatch = listOf(Color(0xFF5EC9FF), Color(0xFFB0B8FF)),
+            )
+        } else {
+            HomeGradientSpec(
+                baseColors = listOf(Color(0xFF8BE8FF), Color(0xFFC4EBFF), Color(0xFFF3EEFF), Color(0xFFDFDCFF)),
+                topBloom = Color(0xD0B8F4FF),
+                middleBloom = Color(0xCCF7F3FF),
+                bottomBloom = Color(0xB8C2E6FF),
+                previewSwatch = listOf(Color(0xFF8BE8FF), Color(0xFFE5DEFF)),
+            )
+        }
+
+        HomeGradientPreset.PEACH_BLOSSOM -> if (isDark) {
+            HomeGradientSpec(
+                baseColors = listOf(Color(0xFFB8676D), Color(0xFFD17D98), Color(0xFFC99666), Color(0xFF9C697C)),
+                topBloom = Color(0x88FFA296),
+                middleBloom = Color(0x78FFB3D1),
+                bottomBloom = Color(0x70FFCA8B),
+                previewSwatch = listOf(Color(0xFFFF9B8C), Color(0xFFFFCA8B)),
+            )
+        } else {
+            HomeGradientSpec(
+                baseColors = listOf(Color(0xFFFFB5A7), Color(0xFFFFC8DD), Color(0xFFFFE8C2), Color(0xFFFFD7BA)),
+                topBloom = Color(0xD0FFC7BA),
+                middleBloom = Color(0xCCFFE2EC),
+                bottomBloom = Color(0xC0FFE8BE),
+                previewSwatch = listOf(Color(0xFFFFB5A7), Color(0xFFFFE8C2)),
+            )
+        }
+
+        HomeGradientPreset.PURE_FROST -> if (isDark) {
+            HomeGradientSpec(
+                baseColors = listOf(Color(0xFF424E63), Color(0xFF58667E), Color(0xFF68758E), Color(0xFF475266)),
+                topBloom = Color(0x759BB8E8),
+                middleBloom = Color(0x66CBD9F0),
+                bottomBloom = Color(0x608CA0C4),
+                previewSwatch = listOf(Color(0xFF58667E), Color(0xFF8C9BB8)),
+            )
+        } else {
+            HomeGradientSpec(
+                baseColors = listOf(Color(0xFFF9FBFF), Color(0xFFE9EFF9), Color(0xFFDFEAFA), Color(0xFFF5F8FD)),
+                topBloom = Color(0xD8FFFFFF),
+                middleBloom = Color(0xC8EBF3FF),
+                bottomBloom = Color(0xB8DCE8FB),
+                previewSwatch = listOf(Color(0xFFF9FBFF), Color(0xFFD5E4FA)),
+            )
+        }
+    }
+}
 
 @Composable
 fun HomeScreenCanvas(
     isPrivateMode: Boolean,
     activeProfile: BrowserProfile,
+    gradientPreset: HomeGradientPreset = HomeGradientPreset.LUMINOUS_PASTEL,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLucentPalette.current
-
-    val baseColors = when {
-        isPrivateMode && palette.isDark -> listOf(
-            Color(0xFF1A2238),
-            Color(0xFF282447),
-            Color(0xFF3E2647),
-            Color(0xFF171925),
-        )
-        isPrivateMode && !palette.isDark -> listOf(
-            Color(0xFF8AB4F8),
-            Color(0xFFB4A7F5),
-            Color(0xFFE6A6D6),
-            Color(0xFFC3B8F2),
-        )
-        palette.isDark -> listOf(
-            Color(0xFF254D7D),
-            Color(0xFF3B5A8E),
-            Color(0xFF6B4B77),
-            Color(0xFF423052),
-        )
-        else -> listOf(
-            Color(0xFF7CC6FE),
-            Color(0xFFA2D2FF),
-            Color(0xFFFFC8DD),
-            Color(0xFFFFAFCC),
-        )
-    }
-
-    val topBloomColor = when {
-        isPrivateMode && palette.isDark -> Color(0x664A72C4)
-        isPrivateMode -> Color(0x9995A8FF)
-        palette.isDark -> Color(0x706EB6F7)
-        else -> Color(0xB89EE0FF)
-    }
-
-    val middleRoseBloom = when {
-        isPrivateMode && palette.isDark -> Color(0x5C8E4B8A)
-        isPrivateMode -> Color(0x8CDCB2F5)
-        palette.isDark -> Color(0x66C96E9B)
-        else -> Color(0xB8FFD6E7)
-    }
-
-    val bottomRightBloom = when {
-        isPrivateMode && palette.isDark -> Color(0x454E4699)
-        isPrivateMode -> Color(0x88F7B2D9)
-        palette.isDark -> Color(0x597CB8FF)
-        else -> Color(0xB8FF9EC2)
-    }
+    val spec = homeGradientSpecFor(
+        preset = gradientPreset,
+        isPrivateMode = isPrivateMode,
+        isDark = palette.isDark,
+    )
 
     val wordmarkColor = if (palette.isDark) {
-        Color.White.copy(alpha = 0.88f)
+        Color.White.copy(alpha = 0.94f)
     } else {
-        Color(0xFF151924).copy(alpha = 0.82f)
+        Color(0xFF131824).copy(alpha = 0.84f)
     }
     val subtitleColor = if (palette.isDark) {
-        Color.White.copy(alpha = 0.62f)
+        Color.White.copy(alpha = 0.78f)
     } else {
-        Color(0xFF151924).copy(alpha = 0.56f)
+        Color(0xFF151924).copy(alpha = 0.68f)
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Multi-stop base canvas + organic radial blooms (blue + rose pink)
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawRect(
                 brush = Brush.linearGradient(
-                    colors = baseColors,
+                    colors = spec.baseColors,
                     start = Offset(0f, 0f),
-                    end = Offset(size.width * 0.9f, size.height),
+                    end = Offset(size.width * 0.92f, size.height),
                 ),
             )
 
             drawRect(
                 brush = Brush.radialGradient(
-                    colors = listOf(topBloomColor, Color.Transparent),
-                    center = Offset(size.width * 0.18f, size.height * 0.22f),
-                    radius = size.maxDimension * 0.62f,
+                    colors = listOf(spec.topBloom, Color.Transparent),
+                    center = Offset(size.width * 0.16f, size.height * 0.20f),
+                    radius = size.maxDimension * 0.64f,
                 ),
             )
 
             drawRect(
                 brush = Brush.radialGradient(
-                    colors = listOf(middleRoseBloom, Color.Transparent),
-                    center = Offset(size.width * 0.84f, size.height * 0.44f),
-                    radius = size.maxDimension * 0.65f,
+                    colors = listOf(spec.middleBloom, Color.Transparent),
+                    center = Offset(size.width * 0.84f, size.height * 0.42f),
+                    radius = size.maxDimension * 0.66f,
                 ),
             )
 
             drawRect(
                 brush = Brush.radialGradient(
-                    colors = listOf(bottomRightBloom, Color.Transparent),
+                    colors = listOf(spec.bottomBloom, Color.Transparent),
                     center = Offset(size.width * 0.36f, size.height * 0.80f),
-                    radius = size.maxDimension * 0.58f,
+                    radius = size.maxDimension * 0.60f,
                 ),
             )
         }
 
-        // Minimal centered branding with wide breathing room (no shortcuts grid)
         Column(
             modifier = Modifier
                 .align(Alignment.Center)
                 .statusBarsPadding()
                 .padding(bottom = 72.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
                 text = "asmo",
                 fontFamily = GeistFontFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 36.sp,
-                letterSpacing = (-1.1).sp,
+                fontSize = 38.sp,
+                letterSpacing = (-1.2).sp,
                 color = wordmarkColor,
             )
 
@@ -154,38 +219,39 @@ fun HomeScreenCanvas(
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(
-                        if (palette.isDark) Color.White.copy(alpha = 0.10f)
-                        else Color.White.copy(alpha = 0.36f),
+                        if (palette.isDark) Color.White.copy(alpha = 0.16f)
+                        else Color.White.copy(alpha = 0.48f),
                     )
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 if (isPrivateMode) {
                     Icon(
                         imageVector = AsmoIcons.PrivateMask,
                         contentDescription = null,
                         tint = subtitleColor,
-                        modifier = Modifier.size(13.dp),
+                        modifier = Modifier.size(14.dp),
                     )
                     Text(
-                        text = "Private",
+                        text = "Secret Mode",
                         fontFamily = GeistFontFamily,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 12.sp,
+                        fontSize = 12.5.sp,
                         color = subtitleColor,
                     )
                 } else {
-                    GeometricProfileIcon(
+                    ProfileBadgeIcon(
                         iconKey = activeProfile.iconKey,
-                        tint = subtitleColor,
-                        modifier = Modifier.size(12.dp),
+                        accentTint = activeProfile.accentTint,
+                        badgeSize = 18.dp,
+                        iconSize = 11.dp,
                     )
                     Text(
                         text = activeProfile.name,
                         fontFamily = GeistFontFamily,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 12.sp,
+                        fontSize = 12.5.sp,
                         color = subtitleColor,
                     )
                 }

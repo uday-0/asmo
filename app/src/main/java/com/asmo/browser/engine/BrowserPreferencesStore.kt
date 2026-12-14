@@ -26,12 +26,30 @@ class BrowserPreferencesStore(context: Context) {
             blockPopups = prefs.getBoolean(KEY_BLOCK_POPUPS, true),
             enableJavaScript = prefs.getBoolean(KEY_ENABLE_JAVASCRIPT, true),
             bookmarks = loadBookmarks(),
+            homeGradientPreset = HomeGradientPreset.fromWireKey(prefs.getString(KEY_HOME_GRADIENT_PRESET, null)),
+            lucentGlassIntensity = LucentGlassIntensity.fromWireKey(prefs.getString(KEY_GLASS_INTENSITY, null)),
+            colorfulTabAccents = prefs.getBoolean(KEY_COLORFUL_TAB_ACCENTS, true),
+            fluidMotionStyle = FluidMotionStyle.fromWireKey(prefs.getString(KEY_FLUID_MOTION_STYLE, null)),
+            hapticsEnabled = prefs.getBoolean(KEY_HAPTICS_ENABLED, true),
+            lockSecretMode = prefs.getBoolean(KEY_LOCK_SECRET_MODE, false),
+            autoLockSecretOnLeave = prefs.getBoolean(KEY_AUTO_LOCK_SECRET_ON_LEAVE, true),
+            blockSecretScreenshots = prefs.getBoolean(KEY_BLOCK_SECRET_SCREENSHOTS, true),
+            autoClearSecretOnClose = prefs.getBoolean(KEY_AUTO_CLEAR_SECRET_ON_CLOSE, false),
+            smartAntiTrackingMode = SmartAntiTrackingMode.fromWireKey(
+                prefs.getString(KEY_SMART_ANTI_TRACKING, null),
+            ),
+            httpsFirstMode = prefs.getBoolean(KEY_HTTPS_FIRST_MODE, true),
+            gpcAndDntEnabled = prefs.getBoolean(KEY_GPC_AND_DNT, true),
+            blockAutoRedirects = prefs.getBoolean(KEY_BLOCK_AUTO_REDIRECTS, true),
+            askBeforeExternalApps = prefs.getBoolean(KEY_ASK_EXTERNAL_APPS, true),
+            clearDataOnExit = prefs.getBoolean(KEY_CLEAR_DATA_ON_EXIT, false),
+            privacyStats = loadPrivacyStats(),
+            videoAssistantEnabled = prefs.getBoolean(KEY_VIDEO_ASSISTANT_ENABLED, true),
         )
     }
 
-    fun loadViewportMode(): BottomBarViewportMode {
-        return BottomBarViewportMode.fromWireKey(prefs.getString(KEY_VIEWPORT_MODE, null))
-    }
+    fun loadViewportMode(): BottomBarViewportMode =
+        BottomBarViewportMode.fromWireKey(prefs.getString(KEY_VIEWPORT_MODE, null))
 
     fun saveViewportMode(mode: BottomBarViewportMode) {
         prefs.edit().putString(KEY_VIEWPORT_MODE, mode.wireKey).apply()
@@ -61,10 +79,10 @@ class BrowserPreferencesStore(context: Context) {
         prefs.edit().putInt(KEY_PAGE_TEXT_SIZE, AppConfig.clampTextSizePercent(percent)).apply()
     }
 
-    fun loadDesktopDefaultScale(): Int {
-        val raw = prefs.getInt(KEY_DESKTOP_DEFAULT_SCALE, AppConfig.DEFAULT_PAGE_SCALE_PERCENT)
-        return AppConfig.clampPageScalePercent(raw)
-    }
+    fun loadDesktopDefaultScale(): Int =
+        AppConfig.clampPageScalePercent(
+            prefs.getInt(KEY_DESKTOP_DEFAULT_SCALE, AppConfig.DEFAULT_PAGE_SCALE_PERCENT),
+        )
 
     fun saveDesktopDefaultScale(scalePercent: Int) {
         prefs.edit().putInt(KEY_DESKTOP_DEFAULT_SCALE, AppConfig.clampPageScalePercent(scalePercent)).apply()
@@ -76,6 +94,147 @@ class BrowserPreferencesStore(context: Context) {
 
     fun saveEnableJavaScript(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_ENABLE_JAVASCRIPT, enabled).apply()
+    }
+
+    fun saveHomeGradientPreset(preset: HomeGradientPreset) {
+        prefs.edit().putString(KEY_HOME_GRADIENT_PRESET, preset.wireKey).apply()
+    }
+
+    fun saveLucentGlassIntensity(intensity: LucentGlassIntensity) {
+        prefs.edit().putString(KEY_GLASS_INTENSITY, intensity.wireKey).apply()
+    }
+
+    fun saveColorfulTabAccents(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_COLORFUL_TAB_ACCENTS, enabled).apply()
+    }
+
+    fun saveFluidMotionStyle(style: FluidMotionStyle) {
+        prefs.edit().putString(KEY_FLUID_MOTION_STYLE, style.wireKey).apply()
+    }
+
+    fun saveHapticsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_HAPTICS_ENABLED, enabled).apply()
+    }
+
+    fun saveLockSecretMode(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LOCK_SECRET_MODE, enabled).apply()
+    }
+
+    fun saveAutoLockSecretOnLeave(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_LOCK_SECRET_ON_LEAVE, enabled).apply()
+    }
+
+    fun saveBlockSecretScreenshots(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BLOCK_SECRET_SCREENSHOTS, enabled).apply()
+    }
+
+    fun saveAutoClearSecretOnClose(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_CLEAR_SECRET_ON_CLOSE, enabled).apply()
+    }
+
+    fun saveSmartAntiTrackingMode(mode: SmartAntiTrackingMode) {
+        prefs.edit().putString(KEY_SMART_ANTI_TRACKING, mode.wireKey).apply()
+    }
+
+    fun saveHttpsFirstMode(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_HTTPS_FIRST_MODE, enabled).apply()
+    }
+
+    fun saveGpcAndDntEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_GPC_AND_DNT, enabled).apply()
+    }
+
+    fun saveBlockAutoRedirects(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BLOCK_AUTO_REDIRECTS, enabled).apply()
+    }
+
+    fun saveAskBeforeExternalApps(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_ASK_EXTERNAL_APPS, enabled).apply()
+    }
+
+    fun saveClearDataOnExit(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CLEAR_DATA_ON_EXIT, enabled).apply()
+    }
+
+    fun saveVideoAssistantEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_VIDEO_ASSISTANT_ENABLED, enabled).apply()
+    }
+
+    fun incrementPrivacyCounters(
+        trackersDelta: Long = 0L,
+        popupsDelta: Long = 0L,
+        httpsDelta: Long = 0L,
+        adActivityDelta: Int = 0,
+    ): PrivacyStatsState {
+        val current = loadPrivacyStats()
+        val totalBucketBump = trackersDelta.toInt() + popupsDelta.toInt() + httpsDelta.toInt() + adActivityDelta
+        val today = currentEpochDay()
+        val rawMap = loadDailyMap().toMutableMap()
+        if (totalBucketBump > 0) {
+            rawMap[today] = (rawMap[today] ?: 0) + totalBucketBump
+        }
+        val minKeepDay = today - 6L
+        val trimmedMap = rawMap.filterKeys { it in minKeepDay..today }
+        val nextBuckets = (0 until 7).map { offset ->
+            trimmedMap[today - (6 - offset).toLong()] ?: 0
+        }
+
+        val updated = PrivacyStatsState(
+            trackersStrippedCount = (current.trackersStrippedCount + trackersDelta).coerceAtLeast(0L),
+            popupsBlockedCount = (current.popupsBlockedCount + popupsDelta).coerceAtLeast(0L),
+            httpsUpgradesCount = (current.httpsUpgradesCount + httpsDelta).coerceAtLeast(0L),
+            dailyEventBuckets = nextBuckets,
+        )
+
+        val bucketsJson = JSONObject().apply {
+            trimmedMap.forEach { (day, count) -> put(day.toString(), count) }
+        }
+
+        prefs.edit()
+            .putLong(KEY_STAT_TRACKERS_STRIPPED, updated.trackersStrippedCount)
+            .putLong(KEY_STAT_POPUPS_BLOCKED, updated.popupsBlockedCount)
+            .putLong(KEY_STAT_HTTPS_UPGRADES, updated.httpsUpgradesCount)
+            .putString(KEY_STAT_DAILY_BUCKETS_JSON, bucketsJson.toString())
+            .apply()
+        return updated
+    }
+
+    fun resetPrivacyStats(): PrivacyStatsState {
+        prefs.edit()
+            .putLong(KEY_STAT_TRACKERS_STRIPPED, 0L)
+            .putLong(KEY_STAT_POPUPS_BLOCKED, 0L)
+            .putLong(KEY_STAT_HTTPS_UPGRADES, 0L)
+            .putString(KEY_STAT_DAILY_BUCKETS_JSON, "{}")
+            .apply()
+        return PrivacyStatsState()
+    }
+
+    private fun loadPrivacyStats(): PrivacyStatsState {
+        val today = currentEpochDay()
+        val dailyMap = loadDailyMap()
+        val buckets = (0 until 7).map { offset ->
+            dailyMap[today - (6 - offset).toLong()] ?: 0
+        }
+        return PrivacyStatsState(
+            trackersStrippedCount = prefs.getLong(KEY_STAT_TRACKERS_STRIPPED, 0L).coerceAtLeast(0L),
+            popupsBlockedCount = prefs.getLong(KEY_STAT_POPUPS_BLOCKED, 0L).coerceAtLeast(0L),
+            httpsUpgradesCount = prefs.getLong(KEY_STAT_HTTPS_UPGRADES, 0L).coerceAtLeast(0L),
+            dailyEventBuckets = buckets,
+        )
+    }
+
+    private fun loadDailyMap(): Map<Long, Int> {
+        val raw = prefs.getString(KEY_STAT_DAILY_BUCKETS_JSON, null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                obj.keys().forEach { key ->
+                    val day = key.toLongOrNull() ?: return@forEach
+                    val value = obj.optInt(key, 0).coerceAtLeast(0)
+                    put(day, value)
+                }
+            }
+        }.getOrDefault(emptyMap())
     }
 
     fun loadBookmarks(): List<BookmarkEntry> {
@@ -120,6 +279,8 @@ class BrowserPreferencesStore(context: Context) {
         prefs.edit().putString(KEY_BOOKMARKS_JSON, array.toString()).apply()
     }
 
+    private fun currentEpochDay(): Long = System.currentTimeMillis() / 86_400_000L
+
     private companion object {
         const val PREFS_NAME = "asmo_browser_prefs"
         const val KEY_VIEWPORT_MODE = "viewport_mode"
@@ -133,5 +294,33 @@ class BrowserPreferencesStore(context: Context) {
         const val KEY_BLOCK_POPUPS = "block_popups"
         const val KEY_ENABLE_JAVASCRIPT = "enable_javascript"
         const val KEY_BOOKMARKS_JSON = "bookmarks_json"
+
+        // Phase 5 Visuals & Motion
+        const val KEY_HOME_GRADIENT_PRESET = "home_gradient_preset"
+        const val KEY_GLASS_INTENSITY = "lucent_glass_intensity"
+        const val KEY_COLORFUL_TAB_ACCENTS = "colorful_tab_accents"
+        const val KEY_FLUID_MOTION_STYLE = "fluid_motion_style"
+        const val KEY_HAPTICS_ENABLED = "haptics_enabled"
+
+        // Phase 5 Secret Mode
+        const val KEY_LOCK_SECRET_MODE = "lock_secret_mode"
+        const val KEY_AUTO_LOCK_SECRET_ON_LEAVE = "auto_lock_secret_on_leave"
+        const val KEY_BLOCK_SECRET_SCREENSHOTS = "block_secret_screenshots"
+        const val KEY_AUTO_CLEAR_SECRET_ON_CLOSE = "auto_clear_secret_on_close"
+
+        // Phase 5 Security & Privacy
+        const val KEY_SMART_ANTI_TRACKING = "smart_anti_tracking"
+        const val KEY_HTTPS_FIRST_MODE = "https_first_mode"
+        const val KEY_GPC_AND_DNT = "gpc_and_dnt_enabled"
+        const val KEY_BLOCK_AUTO_REDIRECTS = "block_auto_redirects"
+        const val KEY_ASK_EXTERNAL_APPS = "ask_before_external_apps"
+        const val KEY_CLEAR_DATA_ON_EXIT = "clear_data_on_exit"
+        const val KEY_STAT_TRACKERS_STRIPPED = "stat_trackers_stripped"
+        const val KEY_STAT_POPUPS_BLOCKED = "stat_popups_blocked"
+        const val KEY_STAT_HTTPS_UPGRADES = "stat_https_upgrades"
+        const val KEY_STAT_DAILY_BUCKETS_JSON = "stat_daily_buckets_json"
+
+        // Phase 5 Useful Features
+        const val KEY_VIDEO_ASSISTANT_ENABLED = "video_assistant_enabled"
     }
 }

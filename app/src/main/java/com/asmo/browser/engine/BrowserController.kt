@@ -2,6 +2,7 @@ package com.asmo.browser.engine
 
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
@@ -11,14 +12,28 @@ import android.view.ViewGroup
 import com.asmo.browser.config.AppConfig
 import com.asmo.browser.shield.AsmoShieldInjector
 import com.asmo.browser.shield.ShieldRuleRepository
+import com.asmo.browser.video.VideoAssistantJsBridge
+import com.asmo.browser.video.VideoAssistantStateParser
+import com.asmo.browser.video.WebVideoState
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import org.json.JSONObject
 import org.wpewebkit.wpeview.WPEChromeClient
 import org.wpewebkit.wpeview.WPEView
 import org.wpewebkit.wpeview.WPEViewClient
+
+data class PendingSslWarning(
+    val url: String,
+    val host: String,
+    val errorSummary: String,
+    val canFallbackHttp: Boolean,
+    val originalHttpUrl: String?,
+    val proceed: () -> Unit,
+    val cancel: () -> Unit,
+)
 
 data class WebPageRuntimePolicy(
     val searchEngine: SearchEngine = SearchEngine.GOOGLE,
@@ -31,6 +46,12 @@ data class WebPageRuntimePolicy(
     val enableJavaScript: Boolean = true,
     val footerLiftCssPx: Int = 82,
     val footerScrollPadCssPx: Int = 92,
+    val smartAntiTrackingMode: SmartAntiTrackingMode = SmartAntiTrackingMode.STANDARD,
+    val httpsFirstMode: Boolean = true,
+    val gpcAndDntEnabled: Boolean = true,
+    val blockAutoRedirects: Boolean = true,
+    val askBeforeExternalApps: Boolean = true,
+    val videoAssistantEnabled: Boolean = true,
 )
 
 class BrowserController(
@@ -56,10 +77,43 @@ class BrowserController(
     private var navGeneration = 0
     private var isDestroyed = false
     private var runtimePolicy = WebPageRuntimePolicy()
+    private var allowedHttpHosts: Set<String> = emptySet()
+    private var lastUpgradedOriginalHttpUrl: String? = null
+    private var isPollScheduled = false
+
+    private val _videoState = MutableStateFlow(WebVideoState())
+    val videoState: StateFlow<WebVideoState> = _videoState.asStateFlow()
 
     var onPageVisualReady: (() -> Unit)? = null
     var onBackdropSampleRequested: (() -> Unit)? = null
     var onShieldBlockedDelta: ((Long) -> Unit)? = null
+    var onTrackersStrippedDelta: ((Long) -> Unit)? = null
+    var onPopupsBlockedDelta: ((Long) -> Unit)? = null
+    var onHttpsUpgradeDetected: (() -> Unit)? = null
+    var onExternalAppRequested: ((String) -> Unit)? = null
+    var onSslWarning: ((PendingSslWarning) -> Unit)? = null
+    var onCustomViewStateChanged: ((View?, (() -> Unit)?) -> Unit)? = null
+    var onVideoStateChanged: ((WebVideoState) -> Unit)? = null
+
+    private val privacyAndVideoPollRunnable = object : Runnable {
+        override fun run() {
+            isPollScheduled = false
+            val view = wpeView
+            if (isDestroyed || view == null || _state.value.isHomeScreen ||
+                !view.isAttachedToWindow || view.windowVisibility != View.VISIBLE
+            ) {
+                return
+            }
+            pollPrivacyAndVideoTick(view)
+            val intervalMs = if (_videoState.value.isFullscreen && _videoState.value.isPlaying) {
+                320L
+            } else {
+                650L
+            }
+            isPollScheduled = true
+            mainHandler.postDelayed(this, intervalMs)
+        }
+    }
 
     val attachedView: WPEView?
         get() = wpeView
@@ -71,6 +125,8 @@ class BrowserController(
         hasEngineNavigationState = false
         // Allow YouTube mobile SPA playback initiated asynchronously after tapping a video card.
         view.settings.mediaPlaybackRequiresUserGesture = false
+        // WEBKIT_TLS_ERRORS_POLICY_FAIL = 1 so invalid certs route through onReceivedSslError cleanly.
+        runCatching { view.setTLSErrorsPolicy(1) }
         applyDesktopUserAgent(view, _state.value.isDesktopMode)
 
         (view as? AsmoWebView)?.let { asmoView ->
@@ -124,6 +180,7 @@ class BrowserController(
                     val activeUrl = resolveActiveUrl(view, url) ?: _state.value.currentUrl
                     applyVisualAndLayoutPolicies(view)
                     applyShieldRules(view, activeUrl)
+                    schedulePrivacyAndVideoPolling()
                     _state.update { current ->
                         current.copy(
                             currentUrl = activeUrl.ifBlank { current.currentUrl },
@@ -163,6 +220,45 @@ class BrowserController(
                         480L,
                     )
                 }
+
+                override fun onReceivedSslError(
+                    view: WPEView,
+                    handler: WPEViewClient.SslErrorHandler,
+                    error: SslError,
+                ) {
+                    if (isDestroyed || wpeView !== view) {
+                        runCatching { handler.cancel() }
+                        return
+                    }
+                    val failingUrl = error.url?.takeIf { it.isNotBlank() } ?: _state.value.currentUrl
+                    val host = UrlResolver.extractRawHost(failingUrl) ?: UrlResolver.extractDisplayDomain(failingUrl)
+                    val summary = when (error.primaryError) {
+                        SslError.SSL_EXPIRED -> "This website's security certificate has expired."
+                        SslError.SSL_IDMISMATCH -> "The security certificate does not match \"$host\"."
+                        SslError.SSL_UNTRUSTED -> "The certificate authority for this website is not trusted."
+                        SslError.SSL_NOTYETVALID -> "This website's security certificate is not yet valid."
+                        SslError.SSL_DATE_INVALID -> "The certificate date could not be verified."
+                        else -> "This connection is not private and could not be verified."
+                    }
+                    val origHttp = lastUpgradedOriginalHttpUrl?.takeIf {
+                        UrlResolver.extractRawHost(it) == UrlResolver.extractRawHost(failingUrl)
+                    }
+                    val callback = onSslWarning
+                    if (callback == null) {
+                        runCatching { handler.cancel() }
+                        return
+                    }
+                    val warning = PendingSslWarning(
+                        url = failingUrl,
+                        host = host,
+                        errorSummary = summary,
+                        canFallbackHttp = origHttp != null,
+                        originalHttpUrl = origHttp,
+                        proceed = { runCatching { handler.proceed() } },
+                        cancel = { runCatching { handler.cancel() } },
+                    )
+                    mainHandler.post { callback(warning) }
+                }
             },
         )
 
@@ -192,6 +288,23 @@ class BrowserController(
                         )
                     }
                 }
+
+                override fun onShowCustomView(
+                    customView: View,
+                    callback: WPEChromeClient.CustomViewCallback,
+                ) {
+                    if (isDestroyed) {
+                        runCatching { callback.onCustomViewHidden() }
+                        return
+                    }
+                    onCustomViewStateChanged?.invoke(customView) {
+                        runCatching { callback.onCustomViewHidden() }
+                    }
+                }
+
+                override fun onHideCustomView() {
+                    onCustomViewStateChanged?.invoke(null, null)
+                }
             },
         )
 
@@ -203,7 +316,11 @@ class BrowserController(
 
     fun detach(view: WPEView) {
         navGeneration++
+        isPollScheduled = false
         mainHandler.removeCallbacksAndMessages(null)
+        onCustomViewStateChanged?.invoke(null, null)
+        _videoState.value = WebVideoState()
+        onVideoStateChanged?.invoke(_videoState.value)
         (view as? AsmoWebView)?.let {
             it.onScrollDirectionChanged = null
             it.onBackdropSampleTick = null
@@ -217,14 +334,92 @@ class BrowserController(
 
     fun updateRuntimePolicy(
         policy: WebPageRuntimePolicy,
+        httpAllowedHosts: Set<String> = this.allowedHttpHosts,
         reapplyShield: Boolean = false,
     ) {
+        val oldTracking = runtimePolicy.smartAntiTrackingMode
+        val oldVideoEnabled = runtimePolicy.videoAssistantEnabled
         runtimePolicy = policy
+        allowedHttpHosts = httpAllowedHosts
+        if (!policy.videoAssistantEnabled && oldVideoEnabled) {
+            _videoState.value = WebVideoState()
+            onVideoStateChanged?.invoke(_videoState.value)
+        }
         val view = wpeView ?: return
         if (isDestroyed || _state.value.isHomeScreen) return
         applyVisualAndLayoutPolicies(view)
-        if (reapplyShield) {
+        if (reapplyShield || oldTracking != policy.smartAntiTrackingMode) {
             applyShieldRules(view, _state.value.currentUrl)
+        }
+        if (policy.videoAssistantEnabled && !oldVideoEnabled) {
+            schedulePrivacyAndVideoPolling()
+        }
+    }
+
+    fun videoTogglePlay() {
+        val view = wpeView ?: return
+        safeEvalJs(view, VideoAssistantJsBridge.buildTogglePlayCall())
+        val updated = _videoState.value.copy(isPlaying = !_videoState.value.isPlaying)
+        _videoState.value = updated
+        onVideoStateChanged?.invoke(updated)
+    }
+
+    fun videoSeekBy(deltaSec: Float) {
+        val view = wpeView ?: return
+        safeEvalJs(view, VideoAssistantJsBridge.buildSeekByCall(deltaSec))
+        val cur = _videoState.value
+        val maxDur = if (cur.durationSec > 0f) cur.durationSec else Float.MAX_VALUE
+        val next = (cur.currentTimeSec + deltaSec).coerceIn(0f, maxDur)
+        val updated = cur.copy(currentTimeSec = next)
+        _videoState.value = updated
+        onVideoStateChanged?.invoke(updated)
+    }
+
+    fun videoSeekTo(targetSec: Float) {
+        val view = wpeView ?: return
+        safeEvalJs(view, VideoAssistantJsBridge.buildSeekToCall(targetSec))
+        val cur = _videoState.value
+        val maxDur = if (cur.durationSec > 0f) cur.durationSec else Float.MAX_VALUE
+        val next = targetSec.coerceIn(0f, maxDur)
+        val updated = cur.copy(currentTimeSec = next)
+        _videoState.value = updated
+        onVideoStateChanged?.invoke(updated)
+    }
+
+    fun videoCycleSpeed() {
+        val view = wpeView ?: return
+        val nextRate = VideoAssistantStateParser.nextSpeed(_videoState.value.playbackRate)
+        safeEvalJs(view, VideoAssistantJsBridge.buildSetPlaybackRateCall(nextRate))
+        val updated = _videoState.value.copy(playbackRate = nextRate)
+        _videoState.value = updated
+        onVideoStateChanged?.invoke(updated)
+    }
+
+    fun videoToggleMute() {
+        val view = wpeView ?: return
+        safeEvalJs(view, VideoAssistantJsBridge.buildToggleMuteCall())
+        val updated = _videoState.value.copy(muted = !_videoState.value.muted)
+        _videoState.value = updated
+        onVideoStateChanged?.invoke(updated)
+    }
+
+    fun videoToggleAspectFill() {
+        val view = wpeView ?: return
+        val nextFill = !_videoState.value.aspectFill
+        safeEvalJs(view, VideoAssistantJsBridge.buildSetAspectFillCall(nextFill))
+        val updated = _videoState.value.copy(aspectFill = nextFill)
+        _videoState.value = updated
+        onVideoStateChanged?.invoke(updated)
+    }
+
+    fun videoSetFullscreen(enable: Boolean) {
+        val view = wpeView ?: return
+        safeEvalJs(view, VideoAssistantJsBridge.buildSetFullscreenCall(enable))
+        val updated = _videoState.value.copy(isFullscreen = enable)
+        _videoState.value = updated
+        onVideoStateChanged?.invoke(updated)
+        if (enable) {
+            schedulePrivacyAndVideoPolling()
         }
     }
 
@@ -255,13 +450,39 @@ class BrowserController(
             returnToHomeScreen()
             return
         }
+        if (PrivacyUrlProcessor.isExternalAppUri(url)) {
+            if (runtimePolicy.askBeforeExternalApps) {
+                onExternalAppRequested?.invoke(url)
+            }
+            return
+        }
+        val processed = PrivacyUrlProcessor.processNavigationUrl(
+            rawUrl = url,
+            httpsFirstMode = runtimePolicy.httpsFirstMode,
+            allowedHttpHosts = allowedHttpHosts,
+            antiTrackingMode = runtimePolicy.smartAntiTrackingMode,
+        )
+        if (processed.strippedTrackingParamsCount > 0) {
+            onTrackersStrippedDelta?.invoke(processed.strippedTrackingParamsCount.toLong())
+        }
+        if (processed.upgradedToHttps) {
+            lastUpgradedOriginalHttpUrl = processed.originalHttpUrl
+            onHttpsUpgradeDetected?.invoke()
+        } else {
+            lastUpgradedOriginalHttpUrl = null
+        }
+
+        val finalUrl = processed.url
         navGeneration++
+        isPollScheduled = false
         mainHandler.removeCallbacksAndMessages(null)
+        _videoState.value = WebVideoState()
+        onVideoStateChanged?.invoke(_videoState.value)
         (wpeView as? AsmoWebView)?.resetVisualZoom()
         _state.update { current ->
             current.copy(
-                currentUrl = url,
-                title = UrlResolver.extractDisplayDomain(url),
+                currentUrl = finalUrl,
+                title = UrlResolver.extractDisplayDomain(finalUrl),
                 isHomeScreen = false,
                 isLoading = true,
                 progress = 0,
@@ -271,7 +492,7 @@ class BrowserController(
                 blockedAdsCount = 0,
             )
         }
-        wpeView?.loadUrl(url)
+        wpeView?.loadUrl(finalUrl)
     }
 
     fun goBack(): Boolean {
@@ -306,7 +527,11 @@ class BrowserController(
 
     fun returnToHomeScreen() {
         navGeneration++
+        isPollScheduled = false
         mainHandler.removeCallbacksAndMessages(null)
+        onCustomViewStateChanged?.invoke(null, null)
+        _videoState.value = WebVideoState()
+        onVideoStateChanged?.invoke(_videoState.value)
         hasEngineNavigationState = false
         (wpeView as? AsmoWebView)?.resetVisualZoom()
         wpeView?.let { view ->
@@ -526,10 +751,18 @@ class BrowserController(
         if (isDestroyed) return
         isDestroyed = true
         navGeneration++
+        isPollScheduled = false
         mainHandler.removeCallbacksAndMessages(null)
         onPageVisualReady = null
         onBackdropSampleRequested = null
         onShieldBlockedDelta = null
+        onTrackersStrippedDelta = null
+        onPopupsBlockedDelta = null
+        onHttpsUpgradeDetected = null
+        onExternalAppRequested = null
+        onSslWarning = null
+        onCustomViewStateChanged = null
+        onVideoStateChanged = null
         (wpeView as? AsmoWebView)?.let {
             it.onScrollDirectionChanged = null
             it.onBackdropSampleTick = null
@@ -556,6 +789,15 @@ class BrowserController(
     private fun applyVisualAndLayoutPolicies(view: WPEView) {
         applyCurrentPageScale(view)
         safeEvalJs(view, WebPageJsScripts.buildJavaScriptRuntimePolicyCall(runtimePolicy.enableJavaScript))
+        safeEvalJs(
+            view,
+            WebPageJsScripts.buildPrivacySignalsCall(
+                gpcAndDntEnabled = runtimePolicy.gpcAndDntEnabled,
+                blockAutoRedirects = runtimePolicy.blockAutoRedirects,
+                askBeforeExternalApps = runtimePolicy.askBeforeExternalApps,
+                strictAntiTracking = runtimePolicy.smartAntiTrackingMode == SmartAntiTrackingMode.STRICT,
+            ),
+        )
         safeEvalJs(
             view,
             WebPageJsScripts.buildWebsiteDarkModeCall(
@@ -586,9 +828,49 @@ class BrowserController(
             shieldEnabled = shieldState.enabled,
             isSitePaused = isPaused,
             blockPopups = runtimePolicy.blockPopups,
+            strictAntiTracking = runtimePolicy.smartAntiTrackingMode == SmartAntiTrackingMode.STRICT,
         )
         safeEvalJs(view, script)
         pollBlockedAdsCount(view)
+    }
+
+    private fun schedulePrivacyAndVideoPolling() {
+        if (isDestroyed || isPollScheduled) return
+        isPollScheduled = true
+        mainHandler.postDelayed(privacyAndVideoPollRunnable, 450L)
+    }
+
+    private fun pollPrivacyAndVideoTick(view: WPEView) {
+        safeEvalJs(view, WebPageJsScripts.READ_PRIVACY_EVENTS_JS) { raw ->
+            val clean = raw?.trim()?.let { str ->
+                if (str.startsWith("\"") && str.endsWith("\"")) {
+                    runCatching { JSONObject("{\"v\":$str}").getString("v") }.getOrNull()
+                } else {
+                    str
+                }
+            } ?: return@safeEvalJs
+            if (!clean.startsWith("{")) return@safeEvalJs
+            runCatching {
+                val obj = JSONObject(clean)
+                val popups = obj.optLong("p", 0L)
+                val trackers = obj.optLong("t", 0L)
+                val ext = obj.optString("ext", "").trim()
+                if (popups > 0L) onPopupsBlockedDelta?.invoke(popups)
+                if (trackers > 0L) onTrackersStrippedDelta?.invoke(trackers)
+                if (ext.isNotEmpty() && runtimePolicy.askBeforeExternalApps) {
+                    onExternalAppRequested?.invoke(ext)
+                }
+            }
+        }
+        if (runtimePolicy.videoAssistantEnabled) {
+            safeEvalJs(view, VideoAssistantJsBridge.INSTALL_AND_READ_VIDEO_STATE_JS) { raw ->
+                val parsed = VideoAssistantStateParser.parseFromJsResult(raw) ?: return@safeEvalJs
+                if (_videoState.value != parsed) {
+                    _videoState.value = parsed
+                    onVideoStateChanged?.invoke(parsed)
+                }
+            }
+        }
     }
 
     private fun pollBlockedAdsCount(view: WPEView) {

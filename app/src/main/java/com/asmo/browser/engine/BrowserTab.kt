@@ -31,6 +31,7 @@ data class BrowserWorkspaceState(
     val privateTabs: List<BrowserTab> = emptyList(),
     val activeNormalTabIds: Map<String, String> = emptyMap(),
     val activePrivateTabId: String? = null,
+    val isSecretLocked: Boolean = false,
     val preferences: BrowserPreferencesState = BrowserPreferencesState(),
     val shieldState: ShieldState = ShieldState(),
 ) {

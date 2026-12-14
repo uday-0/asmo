@@ -3,8 +3,14 @@ package com.asmo.browser.ui.components
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -55,6 +61,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -69,7 +76,6 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.TextRange
@@ -88,9 +94,11 @@ import com.asmo.browser.engine.BrowserTab
 import com.asmo.browser.ui.theme.GeistFontFamily
 import com.asmo.browser.ui.theme.LocalLucentPalette
 import com.asmo.browser.ui.theme.LocalLucentPrivateMode
+import com.asmo.browser.ui.theme.LocalLucentVisualConfig
 import com.asmo.browser.ui.theme.LucentCapsule
 import com.asmo.browser.ui.theme.LucentMotion
 import com.asmo.browser.ui.theme.LucentPressTarget
+import com.asmo.browser.ui.theme.rememberLucentHapticTrigger
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -122,6 +130,7 @@ fun CompactBottomBar(
     tabIndex: Int,
     isPrivateMode: Boolean,
     isBookmarked: Boolean,
+    activeProfileAccentTint: Long = 0xFF0A84FFL,
     mode: BottomBarMode,
     gestureBridge: BottomGestureBridge,
     onExpandFromCollapsed: () -> Unit,
@@ -138,10 +147,11 @@ fun CompactBottomBar(
     onOpenMoreMenu: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val visualConfig = LocalLucentVisualConfig.current
     val isEditing = mode == BottomBarMode.EDITING_URL
     val bottomMarginDp by animateDpAsState(
         targetValue = if (mode == BottomBarMode.COLLAPSED_PILL) 5.dp else 16.dp,
-        animationSpec = LucentMotion.collapseSpring(),
+        animationSpec = LucentMotion.collapseSpring(visualConfig.motionStyle),
         label = "bottomBarMarginDp",
     )
 
@@ -156,12 +166,12 @@ fun CompactBottomBar(
         AnimatedContent(
             targetState = isEditing,
             transitionSpec = {
-                (fadeIn(LucentMotion.snappySpring()) +
-                    slideInVertically(LucentMotion.snappySpring()) { it / 3 } +
-                    scaleIn(LucentMotion.snappySpring(), initialScale = 0.96f)) togetherWith
-                    (fadeOut(LucentMotion.snappySpring()) +
-                        slideOutVertically(LucentMotion.snappySpring()) { it / 4 } +
-                        scaleOut(LucentMotion.snappySpring(), targetScale = 0.97f))
+                (fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                    slideInVertically(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 3 } +
+                    scaleIn(LucentMotion.snappySpring(visualConfig.motionStyle), initialScale = 0.96f)) togetherWith
+                    (fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                        slideOutVertically(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 4 } +
+                        scaleOut(LucentMotion.snappySpring(visualConfig.motionStyle), targetScale = 0.97f))
             },
             label = "lucentMergedBarMode",
         ) { editing ->
@@ -178,6 +188,7 @@ fun CompactBottomBar(
                     tabIndex = tabIndex,
                     isPrivateMode = isPrivateMode,
                     isBookmarked = isBookmarked,
+                    activeProfileAccentTint = activeProfileAccentTint,
                     isCollapsed = mode == BottomBarMode.COLLAPSED_PILL,
                     gestureBridge = gestureBridge,
                     onExpandFromCollapsed = onExpandFromCollapsed,
@@ -203,6 +214,7 @@ private fun UnifiedMergedBottomCapsule(
     tabIndex: Int,
     isPrivateMode: Boolean,
     isBookmarked: Boolean,
+    activeProfileAccentTint: Long,
     isCollapsed: Boolean,
     gestureBridge: BottomGestureBridge,
     onExpandFromCollapsed: () -> Unit,
@@ -217,7 +229,8 @@ private fun UnifiedMergedBottomCapsule(
     onOpenMoreMenu: () -> Unit,
 ) {
     val palette = LocalLucentPalette.current
-    val haptics = LocalHapticFeedback.current
+    val visualConfig = LocalLucentVisualConfig.current
+    val haptics = rememberLucentHapticTrigger()
     val density = LocalDensity.current
     val viewConfig = LocalViewConfiguration.current
     val scope = rememberCoroutineScope()
@@ -419,7 +432,7 @@ private fun UnifiedMergedBottomCapsule(
                                         delay(180L)
                                         if (axis == UnifiedDragAxis.NONE) {
                                             isHoldActivated = true
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            haptics(HapticFeedbackType.LongPress)
                                             latestOnPreparePreview()
                                             gestureBridge.overviewPullProgress = 0.10f
                                             launch { holdScaleAnim.animateTo(1.045f, LucentMotion.bubblySpring()) }
@@ -486,7 +499,7 @@ private fun UnifiedMergedBottomCapsule(
                                                     val glow = (abs(totalDx) / boundaryGlowRangePx).coerceIn(0f, 1f)
                                                     if (!firedBoundaryHaptic && abs(totalDx) >= boundaryHapticPx) {
                                                         firedBoundaryHaptic = true
-                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        haptics(HapticFeedbackType.TextHandleMove)
                                                     }
                                                     scope.launch {
                                                         boundaryNudgeAnim.snapTo(microNudge)
@@ -507,7 +520,7 @@ private fun UnifiedMergedBottomCapsule(
                                                 }
                                                 if (!committedVerticalOverview && rawUp >= commitVerticalDragPx) {
                                                     committedVerticalOverview = true
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    haptics(HapticFeedbackType.TextHandleMove)
                                                     latestOnOpenOverview()
                                                 }
                                             }
@@ -535,7 +548,7 @@ private fun UnifiedMergedBottomCapsule(
 
                                             scope.launch {
                                                 if (switchDelta != 0) {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    haptics(HapticFeedbackType.TextHandleMove)
                                                     val targetFrac = if (switchDelta > 0) -1f else 1f
                                                     carouselFractionAnim.animateTo(
                                                         targetValue = targetFrac,
@@ -572,7 +585,7 @@ private fun UnifiedMergedBottomCapsule(
                                                     vy <= -verticalVelocityThreshold &&
                                                     totalDy < -14f
                                                 ) {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    haptics(HapticFeedbackType.TextHandleMove)
                                                     latestOnOpenOverview()
                                                 }
                                                 gestureBridge.overviewPullProgress = 0f
@@ -742,7 +755,7 @@ private fun UnifiedMergedBottomCapsule(
                                 LucentPressTarget(
                                     enabled = !isHome && !isDragging,
                                     onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        haptics(HapticFeedbackType.TextHandleMove)
                                         onToggleBookmark()
                                     },
                                     onPressedChange = { pressedStar = it },
@@ -782,13 +795,28 @@ private fun UnifiedMergedBottomCapsule(
                     }
                 }
 
-                // Subtle loading bar pinned cleanly along bottom curve of URL capsule
+                // Luminous Lucent shimmer loading bar along bottom curve of URL capsule
                 if (isLoading && animatedProgress > 0f && !isCollapsed) {
+                    val accentColor = when {
+                        isPrivateMode -> palette.privateAccent
+                        visualConfig.colorfulTabAccents -> Color(activeProfileAccentTint)
+                        else -> palette.accent
+                    }
+                    val shimmerTransition = rememberInfiniteTransition(label = "urlBarShimmer")
+                    val shimmerOffset by shimmerTransition.animateFloat(
+                        initialValue = -0.35f,
+                        targetValue = 1.35f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 1250, easing = LinearEasing),
+                            repeatMode = RepeatMode.Restart,
+                        ),
+                        label = "shimmerOffset",
+                    )
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .fillMaxWidth()
-                            .height(2.dp)
+                            .height(2.5.dp)
                             .padding(horizontal = 26.dp),
                     ) {
                         Box(
@@ -796,7 +824,15 @@ private fun UnifiedMergedBottomCapsule(
                                 .fillMaxWidth(animatedProgress)
                                 .fillMaxHeight()
                                 .clip(CircleShape)
-                                .background(palette.activeAccent(isPrivateMode)),
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colorStops = arrayOf(
+                                            0f to accentColor.copy(alpha = 0.78f),
+                                            shimmerOffset.coerceIn(0.05f, 0.90f) to Color.White.copy(alpha = 0.92f),
+                                            1f to accentColor,
+                                        ),
+                                    ),
+                                ),
                         )
                     }
                 }

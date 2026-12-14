@@ -8,16 +8,17 @@ import org.junit.Test
 
 class BrowserTabStateTest {
     @Test
-    fun `geometric profile icon wire keys resolve cleanly including legacy migration`() {
-        assertEquals(ProfileIconKey.CIRCLE, ProfileIconKey.fromWireKey("circle"))
-        assertEquals(ProfileIconKey.DIAMOND, ProfileIconKey.fromWireKey("DIAMOND"))
-        assertEquals(ProfileIconKey.ORBIT, ProfileIconKey.fromWireKey("orbit"))
-        assertEquals(ProfileIconKey.HEXAGON, ProfileIconKey.fromWireKey("hexagon"))
-        assertEquals(ProfileIconKey.SQUARE, ProfileIconKey.fromWireKey("briefcase"))
-        assertEquals(ProfileIconKey.CROSS, ProfileIconKey.fromWireKey("code"))
-        assertEquals(ProfileIconKey.CIRCLE, ProfileIconKey.fromWireKey("unknown_icon"))
-        assertEquals(ProfileIconKey.CIRCLE, ProfileIconKey.fromWireKey(null))
-        assertEquals(8, ProfileIconKey.entries.size)
+    fun `profile icon wire keys resolve cleanly including legacy migration`() {
+        assertEquals(ProfileIconKey.PERSON, ProfileIconKey.fromWireKey("circle"))
+        assertEquals(ProfileIconKey.GLOBE, ProfileIconKey.fromWireKey("DIAMOND"))
+        assertEquals(ProfileIconKey.STAR, ProfileIconKey.fromWireKey("orbit"))
+        assertEquals(ProfileIconKey.SPARKLES, ProfileIconKey.fromWireKey("hexagon"))
+        assertEquals(ProfileIconKey.BRIEFCASE, ProfileIconKey.fromWireKey("briefcase"))
+        assertEquals(ProfileIconKey.CODE, ProfileIconKey.fromWireKey("code"))
+        assertEquals(ProfileIconKey.GRAD_CAP, ProfileIconKey.fromWireKey("grad_cap"))
+        assertEquals(ProfileIconKey.PERSON, ProfileIconKey.fromWireKey("unknown_icon"))
+        assertEquals(ProfileIconKey.PERSON, ProfileIconKey.fromWireKey(null))
+        assertEquals(10, ProfileIconKey.entries.size)
     }
 
     @Test
@@ -54,8 +55,8 @@ class BrowserTabStateTest {
         val workProfile = BrowserProfile(
             id = "work",
             name = "Work",
-            iconKey = ProfileIconKey.SQUARE,
-            accentTint = 0xFF635BFFL,
+            iconKey = ProfileIconKey.BRIEFCASE,
+            accentTint = 0xFF5E5CE6L,
         )
 
         val normalState = BrowserWorkspaceState(

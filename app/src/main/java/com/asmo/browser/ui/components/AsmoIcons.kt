@@ -1,24 +1,24 @@
 package com.asmo.browser.ui.components
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.asmo.browser.engine.ProfileIconKey
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 object AsmoIcons {
 
@@ -544,6 +544,484 @@ object AsmoIcons {
         }
     }
 
+    val LockClosed: ImageVector by lazy {
+        strokeIcon("AsmoLockClosed") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(6.5f, 11f)
+                horizontalLineTo(17.5f)
+                arcToRelative(1.8f, 1.8f, 0f, false, true, 1.8f, 1.8f)
+                verticalLineTo(19f)
+                arcToRelative(1.8f, 1.8f, 0f, false, true, -1.8f, 1.8f)
+                horizontalLineTo(6.5f)
+                arcToRelative(1.8f, 1.8f, 0f, false, true, -1.8f, -1.8f)
+                verticalLineTo(12.8f)
+                arcToRelative(1.8f, 1.8f, 0f, false, true, 1.8f, -1.8f)
+                close()
+                moveTo(8.5f, 11f)
+                verticalLineTo(7.8f)
+                arcToRelative(3.5f, 3.5f, 0f, false, true, 7f, 0f)
+                verticalLineTo(11f)
+            }
+        }
+    }
+
+    val ShieldAlert: ImageVector by lazy {
+        strokeIcon("AsmoShieldAlert") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 3f)
+                lineTo(19f, 6f)
+                verticalLineTo(11.5f)
+                curveTo(19f, 16.2f, 16f, 19.6f, 12f, 21f)
+                curveTo(8f, 19.6f, 5f, 16.2f, 5f, 11.5f)
+                verticalLineTo(6f)
+                close()
+                moveTo(12f, 8.5f)
+                verticalLineTo(12.5f)
+                moveTo(12f, 15.8f)
+                verticalLineTo(16f)
+            }
+        }
+    }
+
+    val VideoPlay: ImageVector by lazy {
+        strokeIcon("AsmoVideoPlay") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4f, 6.2f)
+                arcToRelative(2.2f, 2.2f, 0f, false, true, 2.2f, -2.2f)
+                horizontalLineTo(17.8f)
+                arcToRelative(2.2f, 2.2f, 0f, false, true, 2.2f, 2.2f)
+                verticalLineTo(17.8f)
+                arcToRelative(2.2f, 2.2f, 0f, false, true, -2.2f, 2.2f)
+                horizontalLineTo(6.2f)
+                arcToRelative(2.2f, 2.2f, 0f, false, true, -2.2f, -2.2f)
+                close()
+            }
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(10f, 8.6f)
+                lineTo(16f, 12f)
+                lineTo(10f, 15.4f)
+                close()
+            }
+        }
+    }
+
+    val Play: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "AsmoPlay",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(7.5f, 5.2f)
+                lineTo(19f, 12f)
+                lineTo(7.5f, 18.8f)
+                close()
+            }
+        }.build()
+    }
+
+    val Pause: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "AsmoPause",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(7f, 5.5f)
+                horizontalLineTo(10.2f)
+                verticalLineTo(18.5f)
+                horizontalLineTo(7f)
+                close()
+                moveTo(13.8f, 5.5f)
+                horizontalLineTo(17f)
+                verticalLineTo(18.5f)
+                horizontalLineTo(13.8f)
+                close()
+            }
+        }.build()
+    }
+
+    val PipWindow: ImageVector by lazy {
+        strokeIcon("AsmoPip") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(3.5f, 6.2f)
+                arcToRelative(1.8f, 1.8f, 0f, false, true, 1.8f, -1.8f)
+                horizontalLineTo(18.7f)
+                arcToRelative(1.8f, 1.8f, 0f, false, true, 1.8f, 1.8f)
+                verticalLineTo(17.8f)
+                arcToRelative(1.8f, 1.8f, 0f, false, true, -1.8f, 1.8f)
+                horizontalLineTo(5.3f)
+                arcToRelative(1.8f, 1.8f, 0f, false, true, -1.8f, -1.8f)
+                close()
+            }
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(11.5f, 11.5f)
+                horizontalLineTo(18f)
+                verticalLineTo(16.8f)
+                horizontalLineTo(11.5f)
+                close()
+            }
+        }
+    }
+
+    val RotateScreen: ImageVector by lazy {
+        strokeIcon("AsmoRotateScreen") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(17f, 15.5f)
+                arcToRelative(6.5f, 6.5f, 0f, true, true, -1.6f, -8.3f)
+                moveTo(17.5f, 4.5f)
+                verticalLineTo(8.5f)
+                horizontalLineTo(13.5f)
+            }
+        }
+    }
+
+    val AspectExpand: ImageVector by lazy {
+        strokeIcon("AsmoAspectExpand") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4.5f, 9f)
+                verticalLineTo(5.5f)
+                horizontalLineTo(8f)
+                moveTo(16f, 5.5f)
+                horizontalLineTo(19.5f)
+                verticalLineTo(9f)
+                moveTo(19.5f, 15f)
+                verticalLineTo(18.5f)
+                horizontalLineTo(16f)
+                moveTo(8f, 18.5f)
+                horizontalLineTo(4.5f)
+                verticalLineTo(15f)
+            }
+        }
+    }
+
+    val VolumeHigh: ImageVector by lazy {
+        strokeIcon("AsmoVolumeHigh") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4.5f, 9.5f)
+                horizontalLineTo(8f)
+                lineTo(12.5f, 6f)
+                verticalLineTo(18f)
+                lineTo(8f, 14.5f)
+                horizontalLineTo(4.5f)
+                close()
+                moveTo(16f, 9f)
+                arcToRelative(4.2f, 4.2f, 0f, false, true, 0f, 6f)
+                moveTo(18.5f, 6.8f)
+                arcToRelative(7.2f, 7.2f, 0f, false, true, 0f, 10.4f)
+            }
+        }
+    }
+
+    val VolumeMuted: ImageVector by lazy {
+        strokeIcon("AsmoVolumeMuted") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4.5f, 9.5f)
+                horizontalLineTo(8f)
+                lineTo(12.5f, 6f)
+                verticalLineTo(18f)
+                lineTo(8f, 14.5f)
+                horizontalLineTo(4.5f)
+                close()
+                moveTo(15.5f, 9.5f)
+                lineTo(20f, 14.5f)
+                moveTo(20f, 9.5f)
+                lineTo(15.5f, 14.5f)
+            }
+        }
+    }
+
+    val BrightnessSun: ImageVector by lazy {
+        strokeIcon("AsmoSun") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(16f, 12f)
+                arcToRelative(4f, 4f, 0f, true, false, -8f, 0f)
+                arcToRelative(4f, 4f, 0f, true, false, 8f, 0f)
+                moveTo(12f, 3.5f)
+                verticalLineTo(5.2f)
+                moveTo(12f, 18.8f)
+                verticalLineTo(20.5f)
+                moveTo(3.5f, 12f)
+                horizontalLineTo(5.2f)
+                moveTo(18.8f, 12f)
+                horizontalLineTo(20.5f)
+                moveTo(6f, 6f)
+                lineTo(7.2f, 7.2f)
+                moveTo(16.8f, 16.8f)
+                lineTo(18f, 18f)
+                moveTo(18f, 6f)
+                lineTo(16.8f, 7.2f)
+                moveTo(7.2f, 16.8f)
+                lineTo(6f, 18f)
+            }
+        }
+    }
+
+    val ExternalLink: ImageVector by lazy {
+        strokeIcon("AsmoExternalLink") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(14f, 5f)
+                horizontalLineTo(19f)
+                verticalLineTo(10f)
+                moveTo(19f, 5f)
+                lineTo(11.5f, 12.5f)
+                moveTo(10f, 6.5f)
+                horizontalLineTo(6.8f)
+                arcToRelative(2f, 2f, 0f, false, false, -2f, 2f)
+                verticalLineTo(17.2f)
+                arcToRelative(2f, 2f, 0f, false, false, 2f, 2f)
+                horizontalLineTo(15.5f)
+                arcToRelative(2f, 2f, 0f, false, false, 2f, -2f)
+                verticalLineTo(14f)
+            }
+        }
+    }
+
+    // 10 iOS / SF-Symbols-inspired profile icons
+    val ProfilePerson: ImageVector by lazy {
+        strokeIcon("ProfilePerson") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 11.2f)
+                arcToRelative(3.4f, 3.4f, 0f, true, false, 0f, -6.8f)
+                arcToRelative(3.4f, 3.4f, 0f, true, false, 0f, 6.8f)
+                close()
+                moveTo(5.6f, 19.2f)
+                curveTo(5.6f, 15.6f, 8.4f, 13.4f, 12f, 13.4f)
+                curveTo(15.6f, 13.4f, 18.4f, 15.6f, 18.4f, 19.2f)
+                close()
+            }
+        }
+    }
+
+    val ProfileBriefcase: ImageVector by lazy {
+        strokeIcon("ProfileBriefcase") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4f, 8.5f)
+                horizontalLineTo(20f)
+                verticalLineTo(18.5f)
+                horizontalLineTo(4f)
+                close()
+                moveTo(9f, 8.5f)
+                verticalLineTo(6f)
+                horizontalLineTo(15f)
+                verticalLineTo(8.5f)
+                moveTo(4f, 12.5f)
+                horizontalLineTo(20f)
+            }
+        }
+    }
+
+    val ProfileGradCap: ImageVector by lazy {
+        strokeIcon("ProfileGradCap") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 5.5f)
+                lineTo(21f, 10f)
+                lineTo(12f, 14.5f)
+                lineTo(3f, 10f)
+                close()
+                moveTo(6.5f, 12f)
+                verticalLineTo(16.5f)
+                curveTo(8.2f, 18.2f, 15.8f, 18.2f, 17.5f, 16.5f)
+                verticalLineTo(12f)
+                moveTo(20.5f, 10.5f)
+                verticalLineTo(15.5f)
+            }
+        }
+    }
+
+    val ProfileRocket: ImageVector by lazy {
+        strokeIcon("ProfileRocket") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(14.5f, 4.5f)
+                curveTo(17.5f, 4.5f, 19.5f, 6.5f, 19.5f, 9.5f)
+                curveTo(19.5f, 13.5f, 15f, 16.5f, 11.5f, 17.5f)
+                lineTo(6.5f, 12.5f)
+                curveTo(7.5f, 9f, 10.5f, 4.5f, 14.5f, 4.5f)
+                close()
+                moveTo(7.5f, 16.5f)
+                lineTo(5f, 19f)
+            }
+        }
+    }
+
+    val ProfileSparkles: ImageVector by lazy {
+        strokeIcon("ProfileSparkles") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(11f, 4f)
+                lineTo(12.8f, 9.2f)
+                lineTo(18f, 11f)
+                lineTo(12.8f, 12.8f)
+                lineTo(11f, 18f)
+                lineTo(9.2f, 12.8f)
+                lineTo(4f, 11f)
+                lineTo(9.2f, 9.2f)
+                close()
+                moveTo(17.5f, 15f)
+                lineTo(18.3f, 17.2f)
+                lineTo(20.5f, 18f)
+                lineTo(18.3f, 18.8f)
+                lineTo(17.5f, 21f)
+                lineTo(16.7f, 18.8f)
+                lineTo(14.5f, 18f)
+                lineTo(16.7f, 17.2f)
+                close()
+            }
+        }
+    }
+
+    val ProfileGamepad: ImageVector by lazy {
+        strokeIcon("ProfileGamepad") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(6.5f, 8.5f)
+                horizontalLineTo(17.5f)
+                curveTo(19.8f, 8.5f, 21f, 11f, 20.5f, 14.5f)
+                curveTo(20f, 17f, 18f, 17.5f, 16.5f, 15.8f)
+                lineTo(15f, 14.2f)
+                horizontalLineTo(9f)
+                lineTo(7.5f, 15.8f)
+                curveTo(6f, 17.5f, 4f, 17f, 3.5f, 14.5f)
+                curveTo(3f, 11f, 4.2f, 8.5f, 6.5f, 8.5f)
+                close()
+                moveTo(7.5f, 10.5f)
+                verticalLineTo(13f)
+                moveTo(6.2f, 11.7f)
+                horizontalLineTo(8.8f)
+                moveTo(15.5f, 11.4f)
+                horizontalLineTo(15.7f)
+                moveTo(17.2f, 12.5f)
+                horizontalLineTo(17.4f)
+            }
+        }
+    }
+
+    val ProfileCode: ImageVector by lazy {
+        strokeIcon("ProfileCode") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.1f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(8.5f, 7.5f)
+                lineTo(4f, 12f)
+                lineTo(8.5f, 16.5f)
+                moveTo(15.5f, 7.5f)
+                lineTo(20f, 12f)
+                lineTo(15.5f, 16.5f)
+                moveTo(13.2f, 6.5f)
+                lineTo(10.8f, 17.5f)
+            }
+        }
+    }
+
+    val ProfileHeart: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "ProfileHeart",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 19.6f)
+                curveTo(12f, 19.6f, 4.5f, 14.8f, 4.5f, 9.6f)
+                curveTo(4.5f, 7f, 6.6f, 5f, 9.1f, 5f)
+                curveTo(10.6f, 5f, 11.5f, 5.8f, 12f, 6.7f)
+                curveTo(12.5f, 5.8f, 13.4f, 5f, 14.9f, 5f)
+                curveTo(17.4f, 5f, 19.5f, 7f, 19.5f, 9.6f)
+                curveTo(19.5f, 14.8f, 12f, 19.6f, 12f, 19.6f)
+                close()
+            }
+        }.build()
+    }
+
+    fun profileVector(iconKey: ProfileIconKey): ImageVector = when (iconKey) {
+        ProfileIconKey.PERSON -> ProfilePerson
+        ProfileIconKey.BRIEFCASE -> ProfileBriefcase
+        ProfileIconKey.GRAD_CAP -> ProfileGradCap
+        ProfileIconKey.GLOBE -> Globe
+        ProfileIconKey.ROCKET -> ProfileRocket
+        ProfileIconKey.STAR -> StarFilled
+        ProfileIconKey.SPARKLES -> ProfileSparkles
+        ProfileIconKey.GAMEPAD -> ProfileGamepad
+        ProfileIconKey.CODE -> ProfileCode
+        ProfileIconKey.HEART -> ProfileHeart
+    }
+
     private inline fun strokeIcon(
         name: String,
         block: ImageVector.Builder.() -> Unit,
@@ -559,144 +1037,47 @@ object AsmoIcons {
 }
 
 @Composable
+fun ProfileBadgeIcon(
+    iconKey: ProfileIconKey,
+    accentTint: Long,
+    badgeSize: Dp = 28.dp,
+    iconSize: Dp = 15.dp,
+    modifier: Modifier = Modifier,
+) {
+    val baseColor = Color(accentTint)
+    Box(
+        modifier = modifier
+            .size(badgeSize)
+            .clip(CircleShape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        baseColor.copy(alpha = 0.92f),
+                        baseColor,
+                    ),
+                ),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = AsmoIcons.profileVector(iconKey),
+            contentDescription = iconKey.label,
+            tint = Color.White,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+@Composable
 fun GeometricProfileIcon(
     iconKey: ProfileIconKey,
     tint: Color,
     modifier: Modifier = Modifier,
 ) {
-    Canvas(modifier = modifier) {
-        val minDim = size.minDimension
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val strokePx = (minDim * 0.14f).coerceAtLeast(1.8f)
-
-        when (iconKey) {
-            ProfileIconKey.CIRCLE -> {
-                drawCircle(
-                    color = tint,
-                    radius = minDim * 0.34f,
-                    center = center,
-                )
-            }
-
-            ProfileIconKey.RING -> {
-                drawCircle(
-                    color = tint,
-                    radius = minDim * 0.36f,
-                    center = center,
-                    style = Stroke(width = strokePx),
-                )
-                drawCircle(
-                    color = tint,
-                    radius = minDim * 0.14f,
-                    center = center,
-                )
-            }
-
-            ProfileIconKey.DIAMOND -> {
-                val r = minDim * 0.40f
-                val path = Path().apply {
-                    moveTo(center.x, center.y - r)
-                    lineTo(center.x + r, center.y)
-                    lineTo(center.x, center.y + r)
-                    lineTo(center.x - r, center.y)
-                    close()
-                }
-                drawPath(
-                    path = path,
-                    color = tint,
-                    style = Stroke(width = strokePx, join = StrokeJoin.Round),
-                )
-            }
-
-            ProfileIconKey.SQUARE -> {
-                val side = minDim * 0.66f
-                val topLeft = Offset(center.x - side / 2f, center.y - side / 2f)
-                val corner = CornerRadius(minDim * 0.16f, minDim * 0.16f)
-                drawRoundRect(
-                    color = tint,
-                    topLeft = topLeft,
-                    size = Size(side, side),
-                    cornerRadius = corner,
-                    style = Stroke(width = strokePx),
-                )
-            }
-
-            ProfileIconKey.TRIANGLE -> {
-                val r = minDim * 0.41f
-                val path = Path().apply {
-                    moveTo(center.x, center.y - r * 0.92f)
-                    lineTo(center.x + r * 0.92f, center.y + r * 0.78f)
-                    lineTo(center.x - r * 0.92f, center.y + r * 0.78f)
-                    close()
-                }
-                drawPath(
-                    path = path,
-                    color = tint,
-                    style = Stroke(width = strokePx, join = StrokeJoin.Round),
-                )
-            }
-
-            ProfileIconKey.HEXAGON -> {
-                val r = minDim * 0.41f
-                val path = Path()
-                for (i in 0 until 6) {
-                    val angle = (-90.0 + i * 60.0) * PI / 180.0
-                    val x = center.x + (r * cos(angle)).toFloat()
-                    val y = center.y + (r * sin(angle)).toFloat()
-                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                }
-                path.close()
-                drawPath(
-                    path = path,
-                    color = tint,
-                    style = Stroke(width = strokePx, join = StrokeJoin.Round),
-                )
-            }
-
-            ProfileIconKey.CROSS -> {
-                val arm = minDim * 0.36f
-                drawLine(
-                    color = tint,
-                    start = Offset(center.x, center.y - arm),
-                    end = Offset(center.x, center.y + arm),
-                    strokeWidth = strokePx,
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    color = tint,
-                    start = Offset(center.x - arm, center.y),
-                    end = Offset(center.x + arm, center.y),
-                    strokeWidth = strokePx,
-                    cap = StrokeCap.Round,
-                )
-            }
-
-            ProfileIconKey.ORBIT -> {
-                val outerR = minDim * 0.37f
-                drawArc(
-                    color = tint,
-                    startAngle = 25f,
-                    sweepAngle = 225f,
-                    useCenter = false,
-                    topLeft = Offset(center.x - outerR, center.y - outerR),
-                    size = Size(outerR * 2f, outerR * 2f),
-                    style = Stroke(width = strokePx, cap = StrokeCap.Round),
-                )
-                drawCircle(
-                    color = tint,
-                    radius = minDim * 0.14f,
-                    center = center,
-                )
-                val dotAngle = -42.0 * PI / 180.0
-                drawCircle(
-                    color = tint,
-                    radius = minDim * 0.095f,
-                    center = Offset(
-                        center.x + (outerR * cos(dotAngle)).toFloat(),
-                        center.y + (outerR * sin(dotAngle)).toFloat(),
-                    ),
-                )
-            }
-        }
-    }
+    Icon(
+        imageVector = AsmoIcons.profileVector(iconKey),
+        contentDescription = iconKey.label,
+        tint = tint,
+        modifier = modifier,
+    )
 }

@@ -235,4 +235,128 @@ object WebPageJsScripts {
             })();
         """.trimIndent()
     }
+
+    fun buildPrivacySignalsCall(
+        gpcAndDntEnabled: Boolean,
+        blockAutoRedirects: Boolean,
+        askBeforeExternalApps: Boolean,
+        strictAntiTracking: Boolean,
+    ): String {
+        val gpcJs = gpcAndDntEnabled.toString()
+        val autoRedirectJs = blockAutoRedirects.toString()
+        val externalAskJs = askBeforeExternalApps.toString()
+        val strictJs = strictAntiTracking.toString()
+
+        return """
+            (function() {
+              try {
+                window.__asmoPrivacyCfg = {
+                  gpc: $gpcJs,
+                  blockRedirects: $autoRedirectJs,
+                  askExternal: $externalAskJs,
+                  strict: $strictJs
+                };
+                if ($gpcJs) {
+                  try {
+                    if (navigator.globalPrivacyControl !== true) {
+                      Object.defineProperty(navigator, 'globalPrivacyControl', {
+                        get: function() { return true; },
+                        configurable: true
+                      });
+                    }
+                  } catch (_e) {}
+                  try {
+                    if (navigator.doNotTrack !== '1') {
+                      Object.defineProperty(navigator, 'doNotTrack', {
+                        get: function() { return '1'; },
+                        configurable: true
+                      });
+                    }
+                  } catch (_e) {}
+                }
+                if (!window.__asmoPrivacyInstalled) {
+                  window.__asmoPrivacyInstalled = true;
+                  window.__asmoLastGestureTs = 0;
+                  window.__asmoPopupBlockedCount = window.__asmoPopupBlockedCount || 0;
+                  window.__asmoStrictTrackerBlockedCount = window.__asmoStrictTrackerBlockedCount || 0;
+                  window.__asmoPendingExternalUri = '';
+                  var markGesture = function() { window.__asmoLastGestureTs = Date.now(); };
+                  document.addEventListener('pointerdown', markGesture, { capture: true, passive: true });
+                  document.addEventListener('touchstart', markGesture, { capture: true, passive: true });
+                  document.addEventListener('keydown', markGesture, { capture: true, passive: true });
+
+                  var origOpen = window.open;
+                  window.open = function(targetUrl) {
+                    var cfg = window.__asmoPrivacyCfg || {};
+                    if (cfg.blockRedirects) {
+                      var elapsed = Date.now() - (window.__asmoLastGestureTs || 0);
+                      if (elapsed > 2200) {
+                        window.__asmoPopupBlockedCount += 1;
+                        return null;
+                      }
+                    }
+                    if (cfg.askExternal && typeof targetUrl === 'string' && /^(intent|market|tel|mailto|sms|whatsapp|tg):/i.test(targetUrl.trim())) {
+                      window.__asmoPendingExternalUri = targetUrl.trim();
+                      return null;
+                    }
+                    return origOpen ? origOpen.apply(this, arguments) : null;
+                  };
+
+                  document.addEventListener('click', function(ev) {
+                    var cfg = window.__asmoPrivacyCfg || {};
+                    if (!cfg.askExternal) return;
+                    var t = ev.target;
+                    while (t && t.tagName !== 'A') t = t.parentElement;
+                    if (!t) return;
+                    var href = t.getAttribute('href');
+                    if (!href) return;
+                    var trimmed = href.trim();
+                    if (/^(intent|market|tel|mailto|sms|whatsapp|tg):/i.test(trimmed)) {
+                      ev.preventDefault();
+                      ev.stopImmediatePropagation();
+                      window.__asmoPendingExternalUri = trimmed;
+                    }
+                  }, true);
+
+                  if (typeof navigator.sendBeacon === 'function') {
+                    var origBeacon = navigator.sendBeacon.bind(navigator);
+                    navigator.sendBeacon = function(url, data) {
+                      var cfg = window.__asmoPrivacyCfg || {};
+                      if (cfg.strict && typeof url === 'string') {
+                        var low = url.toLowerCase();
+                        if (low.indexOf('analytics') !== -1 || low.indexOf('telemetry') !== -1 ||
+                            low.indexOf('doubleclick') !== -1 || low.indexOf('pixel') !== -1 ||
+                            low.indexOf('/beacon') !== -1 || low.indexOf('/collect') !== -1) {
+                          window.__asmoStrictTrackerBlockedCount += 1;
+                          return true;
+                        }
+                      }
+                      return origBeacon(url, data);
+                    };
+                  }
+                }
+              } catch (_e) {}
+            })();
+        """.trimIndent()
+    }
+
+    val READ_PRIVACY_EVENTS_JS = """
+        (function() {
+          try {
+            var pTotal = window.__asmoPopupBlockedCount || 0;
+            var pLast = window.__asmoPopupBlockedLast || 0;
+            var pDelta = Math.max(0, pTotal - pLast);
+            window.__asmoPopupBlockedLast = pTotal;
+            var tTotal = window.__asmoStrictTrackerBlockedCount || 0;
+            var tLast = window.__asmoStrictTrackerLast || 0;
+            var tDelta = Math.max(0, tTotal - tLast);
+            window.__asmoStrictTrackerLast = tTotal;
+            var ext = window.__asmoPendingExternalUri || '';
+            window.__asmoPendingExternalUri = '';
+            return JSON.stringify({ p: pDelta, t: tDelta, ext: ext });
+          } catch (_e) {
+            return '';
+          }
+        })();
+    """.trimIndent()
 }

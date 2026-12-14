@@ -2,6 +2,7 @@ package com.asmo.browser.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,12 +24,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,11 +40,17 @@ import androidx.compose.ui.unit.sp
 import com.asmo.browser.engine.BookmarkEntry
 import com.asmo.browser.engine.UrlResolver
 import com.asmo.browser.ui.components.AsmoIcons
+import com.asmo.browser.ui.components.OneUiPullTitleSpacer
+import com.asmo.browser.ui.components.rememberOneUiHeaderController
 import com.asmo.browser.ui.theme.GeistFontFamily
 import com.asmo.browser.ui.theme.LocalLucentPalette
 import com.asmo.browser.ui.theme.LocalLucentPrivateMode
+import com.asmo.browser.ui.theme.LocalLucentVisualConfig
 import com.asmo.browser.ui.theme.LucentCircleButton
 import com.asmo.browser.ui.theme.LucentDialogSurface
+import com.asmo.browser.ui.theme.LucentMotion
+import com.asmo.browser.ui.theme.rememberLucentHapticTrigger
+import kotlinx.coroutines.launch
 
 @Composable
 fun BookmarksOverlay(
@@ -53,20 +62,52 @@ fun BookmarksOverlay(
 ) {
     val palette = LocalLucentPalette.current
     val isPrivateMode = LocalLucentPrivateMode.current
+    val visualConfig = LocalLucentVisualConfig.current
     val activeAccent = palette.activeAccent(isPrivateMode)
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberLucentHapticTrigger()
+    val scope = rememberCoroutineScope()
+
+    val headerController = rememberOneUiHeaderController(expandFractionOfScreen = 0.26f)
+    val headerFraction = headerController.expandFraction
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
+            .nestedScroll(headerController.nestedScrollConnection)
             .padding(horizontal = 16.dp),
     ) {
         Spacer(modifier = Modifier.height(10.dp))
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(headerController) {
+                    detectVerticalDragGestures(
+                        onDragEnd = {
+                            scope.launch {
+                                val target = if (headerController.expandFraction >= 0.36f) {
+                                    headerController.maxExpandPx
+                                } else {
+                                    0f
+                                }
+                                headerController.expandOffsetPx.animateTo(
+                                    targetValue = target,
+                                    animationSpec = LucentMotion.snappySpring(visualConfig.motionStyle),
+                                )
+                            }
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            scope.launch {
+                                val next = (headerController.expandOffsetPx.value + dragAmount)
+                                    .coerceIn(0f, headerController.maxExpandPx)
+                                headerController.expandOffsetPx.snapTo(next)
+                            }
+                        },
+                    )
+                },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             LucentCircleButton(
@@ -85,12 +126,17 @@ fun BookmarksOverlay(
                 text = "Bookmarks",
                 fontFamily = GeistFontFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 22.sp,
-                color = palette.primaryText,
+                fontSize = 21.sp,
+                color = palette.primaryText.copy(alpha = (1f - headerFraction * 1.4f).coerceIn(0f, 1f)),
             )
         }
 
-        Spacer(modifier = Modifier.height(18.dp))
+        OneUiPullTitleSpacer(
+            title = "Bookmarks",
+            controller = headerController,
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         if (bookmarks.isEmpty()) {
             Box(
@@ -101,16 +147,26 @@ fun BookmarksOverlay(
             ) {
                 LucentDialogSurface(modifier = Modifier.fillMaxWidth()) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 30.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Icon(
-                            imageVector = AsmoIcons.StarOutline,
-                            contentDescription = null,
-                            tint = Color(0xFFF59E0B),
-                            modifier = Modifier.size(32.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFF59E0B).copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = AsmoIcons.StarFilled,
+                                contentDescription = null,
+                                tint = Color(0xFFF59E0B),
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
                         Text(
                             text = "No Bookmarks Yet",
                             fontFamily = GeistFontFamily,
@@ -119,7 +175,7 @@ fun BookmarksOverlay(
                             color = palette.primaryText,
                         )
                         Text(
-                            text = "Tap the star inside the bottom capsule while browsing to save pages here.",
+                            text = "Tap the star inside the bottom capsule while browsing to save your favorite pages here.",
                             fontFamily = GeistFontFamily,
                             fontSize = 14.sp,
                             color = palette.secondaryText,
@@ -147,7 +203,7 @@ fun BookmarksOverlay(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    haptics(HapticFeedbackType.TextHandleMove)
                                     onOpenBookmark(bookmark)
                                 }
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -155,8 +211,8 @@ fun BookmarksOverlay(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(activeAccent.copy(alpha = 0.16f)),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -194,7 +250,7 @@ fun BookmarksOverlay(
                                     .size(32.dp)
                                     .clip(CircleShape)
                                     .clickable {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        haptics(HapticFeedbackType.TextHandleMove)
                                         onDeleteBookmark(bookmark.id)
                                     },
                                 contentAlignment = Alignment.Center,

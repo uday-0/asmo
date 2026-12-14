@@ -55,7 +55,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -70,8 +69,13 @@ import com.asmo.browser.engine.BottomBarViewportMode
 import com.asmo.browser.engine.BrowserProfile
 import com.asmo.browser.engine.BrowserTab
 import com.asmo.browser.engine.BrowserWorkspaceState
+import com.asmo.browser.engine.FluidMotionStyle
+import com.asmo.browser.engine.HomeGradientPreset
+import com.asmo.browser.engine.LucentGlassIntensity
+import com.asmo.browser.engine.PendingSslWarning
 import com.asmo.browser.engine.ProfileIconKey
 import com.asmo.browser.engine.SearchEngine
+import com.asmo.browser.engine.SmartAntiTrackingMode
 import com.asmo.browser.engine.WebScrollDirection
 import com.asmo.browser.ui.components.BottomBarMode
 import com.asmo.browser.ui.components.BottomGestureBridge
@@ -81,11 +85,16 @@ import com.asmo.browser.ui.theme.GeistFontFamily
 import com.asmo.browser.ui.theme.LocalLucentBackdropState
 import com.asmo.browser.ui.theme.LocalLucentPalette
 import com.asmo.browser.ui.theme.LocalLucentPrivateMode
+import com.asmo.browser.ui.theme.LocalLucentVisualConfig
 import com.asmo.browser.ui.theme.LucentMotion
 import com.asmo.browser.ui.theme.lucentBackdropSource
 import com.asmo.browser.ui.theme.rememberLucentBackdropState
+import com.asmo.browser.ui.theme.rememberLucentHapticTrigger
 import com.asmo.browser.updater.ReleaseInfo
 import com.asmo.browser.updater.UpdateUiState
+import com.asmo.browser.video.FloatingVideoAssistantPill
+import com.asmo.browser.video.VideoFullscreenGestureOverlay
+import com.asmo.browser.video.WebVideoState
 import kotlin.math.abs
 
 private class WebHostContainer(context: Context) : FrameLayout(context) {
@@ -112,6 +121,12 @@ fun BrowserScreen(
     workspaceState: BrowserWorkspaceState,
     updateState: UpdateUiState,
     bottomBackdropBitmap: Bitmap?,
+    activeVideoState: WebVideoState,
+    pendingSslWarning: PendingSslWarning?,
+    pendingExternalAppUri: String?,
+    customVideoView: Pair<View, () -> Unit>?,
+    isInPipMode: Boolean,
+    secretLockFeedbackMessage: String?,
     getOrCreateWebView: (tabId: String, activityContext: Context) -> AsmoWebView?,
     getRetainedWebViews: () -> List<Pair<String, AsmoWebView>>,
     onCapturePreview: () -> Unit,
@@ -138,6 +153,38 @@ fun BrowserScreen(
     onToggleDarkModeForWebsites: (Boolean) -> Unit,
     onToggleUseWebsiteDarkTheme: (Boolean) -> Unit,
     onChangeWebDarkBrightness: (Int) -> Unit,
+    onSelectHomeGradientPreset: (HomeGradientPreset) -> Unit,
+    onSelectGlassIntensity: (LucentGlassIntensity) -> Unit,
+    onToggleColorfulTabAccents: (Boolean) -> Unit,
+    onSelectMotionStyle: (FluidMotionStyle) -> Unit,
+    onToggleHaptics: (Boolean) -> Unit,
+    onToggleVideoAssistant: (Boolean) -> Unit,
+    onSelectSmartAntiTracking: (SmartAntiTrackingMode) -> Unit,
+    onToggleHttpsFirst: (Boolean) -> Unit,
+    onToggleGpcAndDnt: (Boolean) -> Unit,
+    onToggleBlockAutoRedirects: (Boolean) -> Unit,
+    onToggleAskExternalApps: (Boolean) -> Unit,
+    onToggleClearDataOnExit: (Boolean) -> Unit,
+    onResetPrivacyStats: () -> Unit,
+    onToggleLockSecretMode: (Boolean) -> Unit,
+    onToggleAutoLockSecretOnLeave: (Boolean) -> Unit,
+    onToggleBlockSecretScreenshots: (Boolean) -> Unit,
+    onToggleAutoClearSecretOnClose: (Boolean) -> Unit,
+    onResetSecretMode: () -> Unit,
+    onRequestUnlockSecret: () -> Unit,
+    onResolveSslWarning: (Boolean) -> Unit,
+    onContinueOverHttpFromSsl: (String) -> Unit,
+    onConfirmExternalApp: (String) -> Unit,
+    onDismissExternalApp: () -> Unit,
+    onVideoTogglePlay: () -> Unit,
+    onVideoSeekBy: (Float) -> Unit,
+    onVideoSeekTo: (Float) -> Unit,
+    onVideoCycleSpeed: () -> Unit,
+    onVideoToggleMute: () -> Unit,
+    onVideoToggleAspectFill: () -> Unit,
+    onVideoSetFullscreen: (Boolean) -> Unit,
+    onDismissCustomVideoView: () -> Unit,
+    onEnterPipMode: () -> Unit,
     onToggleShieldEnabled: (Boolean) -> Unit,
     onToggleSiteShield: () -> Unit,
     onRemovePausedShieldDomain: (String) -> Unit,
@@ -157,9 +204,10 @@ fun BrowserScreen(
     onDismissUpdate: () -> Unit,
 ) {
     val palette = LocalLucentPalette.current
+    val visualConfig = LocalLucentVisualConfig.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberLucentHapticTrigger()
     val density = LocalDensity.current
 
     val rootBackdropState = rememberLucentBackdropState()
@@ -172,6 +220,7 @@ fun BrowserScreen(
     var isProfileSwitcherOpen by remember { mutableStateOf(false) }
     var isBookmarksOpen by remember { mutableStateOf(false) }
     var isSettingsOpen by remember { mutableStateOf(false) }
+    var isSecurityPrivacyOpen by remember { mutableStateOf(false) }
     var isCreateProfileDialogOpen by remember { mutableStateOf(false) }
     var isManageProfilesDialogOpen by remember { mutableStateOf(false) }
 
@@ -179,6 +228,8 @@ fun BrowserScreen(
     val activeTabId = workspaceState.activeTabId
     val isHomeScreen = activeTab?.isHomeScreen != false
     val viewportMode = workspaceState.preferences.viewportMode
+    val isVideoFullscreen = (activeVideoState.isFullscreen || customVideoView != null) && !isHomeScreen
+    val isSecretViewLocked = workspaceState.isPrivateMode && workspaceState.isSecretLocked
 
     val bottomStripPx = with(density) { 128.dp.toPx().toInt() }
 
@@ -206,8 +257,11 @@ fun BrowserScreen(
         }
     }
 
-    val isFullScreenOverlayOpen = isTabOverviewOpen || isSettingsOpen || isBookmarksOpen
+    val isFullScreenOverlayOpen = isTabOverviewOpen || isSettingsOpen || isSecurityPrivacyOpen || isBookmarksOpen
     val isOverlayBlockingWeb = isHomeScreen ||
+        isInPipMode ||
+        isVideoFullscreen ||
+        isSecretViewLocked ||
         isFullScreenOverlayOpen ||
         isMoreMenuOpen ||
         isOverviewHeaderMenuOpen ||
@@ -216,6 +270,8 @@ fun BrowserScreen(
         isProfileSwitcherOpen ||
         isCreateProfileDialogOpen ||
         isManageProfilesDialogOpen ||
+        pendingSslWarning != null ||
+        pendingExternalAppUri != null ||
         (updateState !is UpdateUiState.Idle && updateState !is UpdateUiState.Checking)
 
     fun dismissFocusAndKeyboard() {
@@ -247,12 +303,16 @@ fun BrowserScreen(
     }
 
     // Prioritized system Back navigation
-    val canHandleBack = isCreateProfileDialogOpen ||
+    val canHandleBack = pendingExternalAppUri != null ||
+        pendingSslWarning != null ||
+        isVideoFullscreen ||
+        isCreateProfileDialogOpen ||
         isManageProfilesDialogOpen ||
         isProfileSwitcherOpen ||
         isMoreMenuOpen ||
         isOverviewHeaderMenuOpen ||
         isBookmarksOpen ||
+        isSecurityPrivacyOpen ||
         isSettingsOpen ||
         bottomBarMode == BottomBarMode.EDITING_URL ||
         isTabOverviewOpen ||
@@ -260,12 +320,21 @@ fun BrowserScreen(
 
     BackHandler(enabled = canHandleBack) {
         when {
+            pendingExternalAppUri != null -> onDismissExternalApp()
+            pendingSslWarning != null -> onResolveSslWarning(false)
+            isVideoFullscreen -> {
+                if (customVideoView != null) {
+                    onDismissCustomVideoView()
+                }
+                onVideoSetFullscreen(false)
+            }
             isCreateProfileDialogOpen -> isCreateProfileDialogOpen = false
             isManageProfilesDialogOpen -> isManageProfilesDialogOpen = false
             isProfileSwitcherOpen -> isProfileSwitcherOpen = false
             isOverviewHeaderMenuOpen -> isOverviewHeaderMenuOpen = false
             isMoreMenuOpen -> isMoreMenuOpen = false
             isBookmarksOpen -> isBookmarksOpen = false
+            isSecurityPrivacyOpen -> isSecurityPrivacyOpen = false
             isSettingsOpen -> isSettingsOpen = false
             bottomBarMode == BottomBarMode.EDITING_URL -> {
                 dismissFocusAndKeyboard()
@@ -320,18 +389,20 @@ fun BrowserScreen(
                 .fillMaxSize()
                 .background(if (palette.isDark) Color(0xFF0E1014) else Color(0xFFF3F5F9)),
         ) {
-            // Persistent WPEView host (idle when on Home Screen; edge-to-edge in Smart Floating mode)
+            // Persistent WPEView host (idle on Home Screen; edge-to-edge in Smart Floating & Fullscreen/PiP)
             val webHostModifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
+                .then(if (isVideoFullscreen || isInPipMode) Modifier else Modifier.statusBarsPadding())
                 .then(
-                    if (viewportMode == BottomBarViewportMode.CROPPED_VIEWPORT) {
+                    if (viewportMode == BottomBarViewportMode.CROPPED_VIEWPORT && !isVideoFullscreen && !isInPipMode) {
                         Modifier
                             .navigationBarsPadding()
                             .imePadding()
                             .padding(bottom = croppedBottomInsetDp)
-                    } else {
+                    } else if (!isVideoFullscreen && !isInPipMode) {
                         Modifier.imePadding()
+                    } else {
+                        Modifier
                     },
                 )
                 .graphicsLayer {
@@ -383,7 +454,7 @@ fun BrowserScreen(
 
                     val retainedById = getRetainedWebViews().toMap()
                     val retainedViews = retainedById.values.toSet()
-                    val visibleTargetView = if (!isHomeScreen && !isFullScreenOverlayOpen) {
+                    val visibleTargetView = if (!isHomeScreen && !isFullScreenOverlayOpen && !isSecretViewLocked) {
                         activeTabId?.let { retainedById[it] }
                     } else {
                         null
@@ -412,6 +483,7 @@ fun BrowserScreen(
                 HomeScreenCanvas(
                     isPrivateMode = workspaceState.isPrivateMode,
                     activeProfile = workspaceState.activeProfile,
+                    gradientPreset = workspaceState.preferences.homeGradientPreset,
                     modifier = Modifier
                         .fillMaxSize()
                         .lucentBackdropSource(rootBackdropState, zIndex = 0f)
@@ -431,7 +503,7 @@ fun BrowserScreen(
 
             // Live Throttled Frosted PixelCopy Backdrop Strip for Webpage Bottom Capsule
             val validBackdropBitmap = bottomBackdropBitmap?.takeUnless { it.isRecycled }
-            if (!isHomeScreen && !isFullScreenOverlayOpen && !showCarouselStage && validBackdropBitmap != null) {
+            if (!isHomeScreen && !isFullScreenOverlayOpen && !showCarouselStage && !isVideoFullscreen && !isInPipMode && validBackdropBitmap != null) {
                 val stripImage = remember(validBackdropBitmap) { validBackdropBitmap.asImageBitmap() }
                 val stripHeight = navBarHeightDp + 104.dp
                 Box(
@@ -464,22 +536,95 @@ fun BrowserScreen(
             }
 
             // Full-Screen 1:1 Finger-Tracked Horizontal Tab Carousel Stage (zero post-swipe freeze!)
-            if (showCarouselStage) {
+            if (showCarouselStage && !isInPipMode && !isVideoFullscreen) {
                 TabCarouselStage(
                     tabs = workspaceState.currentSpaceTabs,
                     activeTab = activeTab,
                     tabIndex = workspaceState.activeTabIndex,
                     activeProfile = workspaceState.activeProfile,
+                    gradientPreset = workspaceState.preferences.homeGradientPreset,
                     isPrivateMode = workspaceState.isPrivateMode,
                     dragFraction = gestureBridge.horizontalDragFraction,
                 )
             }
 
+            // Native HTML5 Custom View Host (when a webpage enters native fullscreen view)
+            if (customVideoView != null && !isFullScreenOverlayOpen) {
+                AndroidView(
+                    factory = {
+                        customVideoView.first.also { v ->
+                            (v.parent as? ViewGroup)?.removeView(v)
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black),
+                )
+            }
+
+            // Floating Asmo Video Assistant Pill (bottom-right above bottom capsule)
+            AnimatedVisibility(
+                visible = workspaceState.preferences.videoAssistantEnabled &&
+                    activeVideoState.hasVideo &&
+                    !isVideoFullscreen &&
+                    !isInPipMode &&
+                    !isHomeScreen &&
+                    !isFullScreenOverlayOpen &&
+                    !showCarouselStage &&
+                    !isSecretViewLocked &&
+                    bottomBarMode != BottomBarMode.EDITING_URL,
+                enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                    scaleIn(LucentMotion.bubblySpring(visualConfig.motionStyle), initialScale = 0.85f),
+                exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)),
+                modifier = Modifier.align(Alignment.BottomEnd),
+            ) {
+                val floatingPillOffsetDp by animateDpAsState(
+                    targetValue = if (bottomBarMode == BottomBarMode.COLLAPSED_PILL) 56.dp else 84.dp,
+                    animationSpec = LucentMotion.collapseSpring(visualConfig.motionStyle),
+                    label = "videoPillBottomOffset",
+                )
+                FloatingVideoAssistantPill(
+                    videoState = activeVideoState,
+                    bottomInsetDp = floatingPillOffsetDp,
+                    onEnterFullscreen = { onVideoSetFullscreen(true) },
+                    onTogglePlay = onVideoTogglePlay,
+                    onCycleSpeed = onVideoCycleSpeed,
+                    onToggleMute = onVideoToggleMute,
+                    onEnterPip = onEnterPipMode,
+                )
+            }
+
+            // Fullscreen Video Assistant Transparent Gesture Player Overlay
+            AnimatedVisibility(
+                visible = isVideoFullscreen && !isInPipMode && !isFullScreenOverlayOpen && !isSecretViewLocked,
+                enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)),
+                exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                VideoFullscreenGestureOverlay(
+                    videoState = activeVideoState,
+                    onTogglePlay = onVideoTogglePlay,
+                    onSeekBy = onVideoSeekBy,
+                    onSeekTo = onVideoSeekTo,
+                    onCycleSpeed = onVideoCycleSpeed,
+                    onToggleMute = onVideoToggleMute,
+                    onToggleAspectFill = onVideoToggleAspectFill,
+                    onEnterPip = onEnterPipMode,
+                    onExitFullscreen = {
+                        if (customVideoView != null) {
+                            onDismissCustomVideoView()
+                        }
+                        onVideoSetFullscreen(false)
+                    },
+                )
+            }
+
             // Interactive Blurred Backdrop behind Hold-and-Lift OR Open Overlays
-            if (isFullScreenOverlayOpen || pullProgress > 0.01f) {
+            if (!isInPipMode && (isFullScreenOverlayOpen || pullProgress > 0.01f)) {
                 OverviewAmbientBackdrop(
                     activeTab = activeTab,
                     activeProfile = workspaceState.activeProfile,
+                    gradientPreset = workspaceState.preferences.homeGradientPreset,
                     isPrivateMode = workspaceState.isPrivateMode,
                     modifier = Modifier
                         .fillMaxSize()
@@ -492,11 +637,11 @@ fun BrowserScreen(
 
             // Unified Merged Bottom Capsule & EDITING_URL Overlay
             AnimatedVisibility(
-                visible = !isFullScreenOverlayOpen,
-                enter = fadeIn(LucentMotion.snappySpring()) +
-                    slideInVertically(LucentMotion.snappySpring()) { it / 2 },
-                exit = fadeOut(LucentMotion.snappySpring()) +
-                    slideOutVertically(LucentMotion.snappySpring()) { it / 2 },
+                visible = !isFullScreenOverlayOpen && !isVideoFullscreen && !isInPipMode && !isSecretViewLocked,
+                enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                    slideInVertically(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 2 },
+                exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                    slideOutVertically(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 2 },
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
                 CompactBottomBar(
@@ -505,6 +650,7 @@ fun BrowserScreen(
                     tabIndex = workspaceState.activeTabIndex,
                     isPrivateMode = workspaceState.isPrivateMode,
                     isBookmarked = workspaceState.isActiveTabBookmarked,
+                    activeProfileAccentTint = workspaceState.activeProfile.accentTint,
                     mode = bottomBarMode,
                     gestureBridge = gestureBridge,
                     onExpandFromCollapsed = {
@@ -538,13 +684,25 @@ fun BrowserScreen(
                 )
             }
 
+            // Lock Overlay when resuming a Secret tab directly outside Tab Overview
+            AnimatedVisibility(
+                visible = isSecretViewLocked && !isFullScreenOverlayOpen && !isInPipMode,
+                enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)),
+                exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)),
+            ) {
+                SecretModeLockedOverlay(
+                    onUnlockClick = onRequestUnlockSecret,
+                    onSwitchToPersonal = { onSetPrivateMode(false) },
+                )
+            }
+
             // 2-Column Lucent Tab Overview with Top-Right Search & One UI Pull Header
             AnimatedVisibility(
-                visible = isTabOverviewOpen && !isSettingsOpen && !isBookmarksOpen,
-                enter = fadeIn(LucentMotion.snappySpring()) +
-                    scaleIn(LucentMotion.snappySpring(), initialScale = 0.90f),
-                exit = fadeOut(LucentMotion.snappySpring()) +
-                    scaleOut(LucentMotion.snappySpring(), targetScale = 1.04f),
+                visible = isTabOverviewOpen && !isSettingsOpen && !isSecurityPrivacyOpen && !isBookmarksOpen && !isInPipMode,
+                enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                    scaleIn(LucentMotion.snappySpring(visualConfig.motionStyle), initialScale = 0.90f),
+                exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                    scaleOut(LucentMotion.snappySpring(visualConfig.motionStyle), targetScale = 1.04f),
             ) {
                 TabOverviewScreen(
                     workspaceState = workspaceState,
@@ -572,16 +730,17 @@ fun BrowserScreen(
                     },
                     onOpenBookmarks = { isBookmarksOpen = true },
                     onOpenSettings = { isSettingsOpen = true },
+                    onRequestUnlockSecret = onRequestUnlockSecret,
                 )
             }
 
             // One UI Pull-Down Collapsible Settings Screen
             AnimatedVisibility(
-                visible = isSettingsOpen,
-                enter = fadeIn(LucentMotion.snappySpring()) +
-                    slideInHorizontally(LucentMotion.snappySpring()) { it / 4 },
-                exit = fadeOut(LucentMotion.snappySpring()) +
-                    slideOutHorizontally(LucentMotion.snappySpring()) { it / 4 },
+                visible = isSettingsOpen && !isSecurityPrivacyOpen && !isInPipMode,
+                enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                    slideInHorizontally(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 4 },
+                exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                    slideOutHorizontally(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 4 },
             ) {
                 SettingsScreen(
                     preferences = workspaceState.preferences,
@@ -592,6 +751,13 @@ fun BrowserScreen(
                     onToggleDarkModeForWebsites = onToggleDarkModeForWebsites,
                     onToggleUseWebsiteDarkTheme = onToggleUseWebsiteDarkTheme,
                     onChangeWebDarkBrightness = onChangeWebDarkBrightness,
+                    onSelectHomeGradientPreset = onSelectHomeGradientPreset,
+                    onSelectGlassIntensity = onSelectGlassIntensity,
+                    onToggleColorfulTabAccents = onToggleColorfulTabAccents,
+                    onSelectMotionStyle = onSelectMotionStyle,
+                    onToggleHaptics = onToggleHaptics,
+                    onToggleVideoAssistant = onToggleVideoAssistant,
+                    onOpenSecurityPrivacy = { isSecurityPrivacyOpen = true },
                     onToggleShieldEnabled = onToggleShieldEnabled,
                     onRemovePausedShieldDomain = onRemovePausedShieldDomain,
                     onClearPausedShieldDomains = onClearPausedShieldDomains,
@@ -605,6 +771,34 @@ fun BrowserScreen(
                     onOpenBookmarks = { isBookmarksOpen = true },
                     onCheckForUpdates = onCheckUpdate,
                     onClose = { isSettingsOpen = false },
+                )
+            }
+
+            // Samsung-Inspired Security & Privacy Hub
+            AnimatedVisibility(
+                visible = isSecurityPrivacyOpen && !isInPipMode,
+                enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                    slideInHorizontally(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 4 },
+                exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)) +
+                    slideOutHorizontally(LucentMotion.snappySpring(visualConfig.motionStyle)) { it / 4 },
+            ) {
+                SecurityPrivacyScreen(
+                    preferences = workspaceState.preferences,
+                    shieldState = workspaceState.shieldState,
+                    secretLockFeedbackMessage = secretLockFeedbackMessage,
+                    onSelectSmartAntiTracking = onSelectSmartAntiTracking,
+                    onToggleHttpsFirst = onToggleHttpsFirst,
+                    onToggleGpcAndDnt = onToggleGpcAndDnt,
+                    onToggleBlockAutoRedirects = onToggleBlockAutoRedirects,
+                    onToggleAskExternalApps = onToggleAskExternalApps,
+                    onToggleClearDataOnExit = onToggleClearDataOnExit,
+                    onResetPrivacyStats = onResetPrivacyStats,
+                    onToggleLockSecretMode = onToggleLockSecretMode,
+                    onToggleAutoLockSecretOnLeave = onToggleAutoLockSecretOnLeave,
+                    onToggleBlockSecretScreenshots = onToggleBlockSecretScreenshots,
+                    onToggleAutoClearSecretOnClose = onToggleAutoClearSecretOnClose,
+                    onResetSecretMode = onResetSecretMode,
+                    onClose = { isSecurityPrivacyOpen = false },
                 )
             }
 
@@ -631,12 +825,12 @@ fun BrowserScreen(
 
             // Anchored Profile Switcher Popover
             ProfileSwitcherPopover(
-                visible = isTabOverviewOpen && !isSettingsOpen && !isBookmarksOpen && isProfileSwitcherOpen,
+                visible = isTabOverviewOpen && !isSettingsOpen && !isSecurityPrivacyOpen && !isBookmarksOpen && isProfileSwitcherOpen && !isInPipMode,
                 profiles = workspaceState.profiles,
                 activeProfileId = workspaceState.activeProfileId,
                 profileTabCounts = profileTabCounts,
                 onSelectProfile = { profileId ->
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    haptics(HapticFeedbackType.TextHandleMove)
                     onSelectProfile(profileId)
                 },
                 onCreateProfileClick = { isCreateProfileDialogOpen = true },
@@ -645,7 +839,7 @@ fun BrowserScreen(
 
             // Morphing Bottom-Right ••• Menu
             MoreActionsMenu(
-                visible = isMoreMenuOpen,
+                visible = isMoreMenuOpen && !isInPipMode,
                 activeTab = activeTab,
                 totalSpaceTabs = workspaceState.currentSpaceTabs.size,
                 shieldState = workspaceState.shieldState,
@@ -664,6 +858,7 @@ fun BrowserScreen(
                         onSharePage(activeTab.url, activeTab.title)
                     }
                 },
+                onOpenSecurityHub = { isSecurityPrivacyOpen = true },
                 onOpenSettings = { isSettingsOpen = true },
             )
 
@@ -671,7 +866,7 @@ fun BrowserScreen(
                 CreateProfileDialog(
                     onCreate = { name, iconKey, accentTint ->
                         if (onCreateProfile(name, iconKey, accentTint)) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            haptics(HapticFeedbackType.TextHandleMove)
                             isCreateProfileDialogOpen = false
                         }
                     },
@@ -686,19 +881,40 @@ fun BrowserScreen(
                     profileTabCounts = profileTabCounts,
                     onCreateProfileClick = { isCreateProfileDialogOpen = true },
                     onDeleteProfile = { id ->
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        haptics(HapticFeedbackType.TextHandleMove)
                         onDeleteProfile(id)
                     },
                     onDismiss = { isManageProfilesDialogOpen = false },
                 )
             }
 
+            // Connection Not Private SSL Warning Dialog
+            if (pendingSslWarning != null && !isInPipMode) {
+                SslConnectionWarningDialog(
+                    warning = pendingSslWarning,
+                    onGoBackSafely = { onResolveSslWarning(false) },
+                    onProceedAnyway = { onResolveSslWarning(true) },
+                    onContinueOverHttp = onContinueOverHttpFromSsl,
+                )
+            }
+
+            // Ask Before Opening External App Dialog
+            if (pendingExternalAppUri != null && !isInPipMode) {
+                ExternalAppPromptDialog(
+                    externalUri = pendingExternalAppUri,
+                    onConfirmOpen = { onConfirmExternalApp(pendingExternalAppUri) },
+                    onDismiss = onDismissExternalApp,
+                )
+            }
+
             // GitHub Releases Self-Updater Lucent Dialog
-            UpdateDialog(
-                state = updateState,
-                onConfirmUpdate = onConfirmUpdate,
-                onDismiss = onDismissUpdate,
-            )
+            if (!isInPipMode) {
+                UpdateDialog(
+                    state = updateState,
+                    onConfirmUpdate = onConfirmUpdate,
+                    onDismiss = onDismissUpdate,
+                )
+            }
         }
     }
 }
@@ -709,6 +925,7 @@ private fun TabCarouselStage(
     activeTab: BrowserTab?,
     tabIndex: Int,
     activeProfile: BrowserProfile,
+    gradientPreset: HomeGradientPreset,
     isPrivateMode: Boolean,
     dragFraction: Float,
 ) {
@@ -736,6 +953,7 @@ private fun TabCarouselStage(
             CarouselTabCardPage(
                 tab = activeTab,
                 activeProfile = activeProfile,
+                gradientPreset = gradientPreset,
                 isPrivateMode = isPrivateMode,
                 modifier = Modifier
                     .fillMaxSize()
@@ -752,6 +970,7 @@ private fun TabCarouselStage(
             CarouselTabCardPage(
                 tab = neighborTab,
                 activeProfile = activeProfile,
+                gradientPreset = gradientPreset,
                 isPrivateMode = isPrivateMode,
                 modifier = Modifier
                     .fillMaxSize()
@@ -769,6 +988,7 @@ private fun TabCarouselStage(
 private fun CarouselTabCardPage(
     tab: BrowserTab,
     activeProfile: BrowserProfile,
+    gradientPreset: HomeGradientPreset,
     isPrivateMode: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -778,6 +998,7 @@ private fun CarouselTabCardPage(
             HomeScreenCanvas(
                 isPrivateMode = isPrivateMode,
                 activeProfile = activeProfile,
+                gradientPreset = gradientPreset,
             )
         } else {
             val validPreview = tab.previewBitmap?.takeUnless { it.isRecycled }

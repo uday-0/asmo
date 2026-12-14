@@ -113,4 +113,33 @@ class BrowserPreferencesAndScaleTest {
         assertTrue(onLoadedState.isActiveTabBookmarked)
         assertTrue(onLoadedState.isActiveSiteShieldPaused())
     }
+
+    @Test
+    fun `phase 5 visual, secret mode, privacy and video assistant defaults match spec`() {
+        val defaults = BrowserPreferencesState()
+        assertEquals(HomeGradientPreset.LUMINOUS_PASTEL, defaults.homeGradientPreset)
+        assertEquals(LucentGlassIntensity.BALANCED, defaults.lucentGlassIntensity)
+        assertTrue(defaults.colorfulTabAccents)
+        assertEquals(FluidMotionStyle.BUBBLY, defaults.fluidMotionStyle)
+        assertTrue(defaults.hapticsEnabled)
+
+        assertFalse(defaults.lockSecretMode)
+        assertTrue(defaults.autoLockSecretOnLeave)
+        assertTrue(defaults.blockSecretScreenshots)
+        assertFalse(defaults.autoClearSecretOnClose)
+
+        assertEquals(SmartAntiTrackingMode.STANDARD, defaults.smartAntiTrackingMode)
+        assertTrue(defaults.httpsFirstMode)
+        assertTrue(defaults.gpcAndDntEnabled)
+        assertTrue(defaults.blockAutoRedirects)
+        assertTrue(defaults.askBeforeExternalApps)
+        assertFalse(defaults.clearDataOnExit)
+        assertTrue(defaults.videoAssistantEnabled)
+
+        assertEquals(ProfileIconKey.PERSON, ProfileIconKey.fromWireKey("circle"))
+        assertEquals(ProfileIconKey.BRIEFCASE, ProfileIconKey.fromWireKey("square"))
+        assertEquals(ProfileIconKey.GRAD_CAP, ProfileIconKey.fromWireKey("ring"))
+        assertEquals(ProfileIconKey.ROCKET, ProfileIconKey.fromWireKey("triangle"))
+        assertEquals(ProfileIconKey.SPARKLES, ProfileIconKey.fromWireKey("hexagon"))
+    }
 }

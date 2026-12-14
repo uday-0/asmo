@@ -77,6 +77,79 @@ enum class AppThemeMode(
     }
 }
 
+enum class HomeGradientPreset(
+    val wireKey: String,
+    val label: String,
+) {
+    LUMINOUS_PASTEL("luminous_pastel", "Luminous Pastel"),
+    MORNING_SKY("morning_sky", "Morning Sky"),
+    PEACH_BLOSSOM("peach_blossom", "Peach Blossom"),
+    PURE_FROST("pure_frost", "Pure Frost"),
+    ;
+
+    companion object {
+        fun fromWireKey(key: String?): HomeGradientPreset {
+            return entries.firstOrNull { it.wireKey.equals(key, ignoreCase = true) } ?: LUMINOUS_PASTEL
+        }
+    }
+}
+
+enum class LucentGlassIntensity(
+    val wireKey: String,
+    val label: String,
+) {
+    SUBTLE("subtle", "Subtle"),
+    BALANCED("balanced", "Balanced"),
+    VIVID("vivid", "Vivid"),
+    ;
+
+    companion object {
+        fun fromWireKey(key: String?): LucentGlassIntensity {
+            return entries.firstOrNull { it.wireKey.equals(key, ignoreCase = true) } ?: BALANCED
+        }
+    }
+}
+
+enum class FluidMotionStyle(
+    val wireKey: String,
+    val label: String,
+) {
+    BUBBLY("bubbly", "Bubbly"),
+    CRISP("crisp", "Crisp"),
+    REDUCED("reduced", "Reduced Motion"),
+    ;
+
+    companion object {
+        fun fromWireKey(key: String?): FluidMotionStyle {
+            return entries.firstOrNull { it.wireKey.equals(key, ignoreCase = true) } ?: BUBBLY
+        }
+    }
+}
+
+enum class SmartAntiTrackingMode(
+    val wireKey: String,
+    val label: String,
+    val description: String,
+) {
+    OFF("off", "Off", "Allow standard URL query parameters and page analytics."),
+    STANDARD("standard", "Standard (Default)", "Strips tracking parameters automatically from links."),
+    STRICT("strict", "Strict", "Strips trackers and blocks script telemetry beacons."),
+    ;
+
+    companion object {
+        fun fromWireKey(key: String?): SmartAntiTrackingMode {
+            return entries.firstOrNull { it.wireKey.equals(key, ignoreCase = true) } ?: STANDARD
+        }
+    }
+}
+
+data class PrivacyStatsState(
+    val trackersStrippedCount: Long = 0L,
+    val popupsBlockedCount: Long = 0L,
+    val httpsUpgradesCount: Long = 0L,
+    val dailyEventBuckets: List<Int> = List(7) { 0 },
+)
+
 data class BookmarkEntry(
     val id: String,
     val title: String,
@@ -96,4 +169,25 @@ data class BrowserPreferencesState(
     val blockPopups: Boolean = true,
     val enableJavaScript: Boolean = true,
     val bookmarks: List<BookmarkEntry> = emptyList(),
+    // Visuals & Motion
+    val homeGradientPreset: HomeGradientPreset = HomeGradientPreset.LUMINOUS_PASTEL,
+    val lucentGlassIntensity: LucentGlassIntensity = LucentGlassIntensity.BALANCED,
+    val colorfulTabAccents: Boolean = true,
+    val fluidMotionStyle: FluidMotionStyle = FluidMotionStyle.BUBBLY,
+    val hapticsEnabled: Boolean = true,
+    // Secret Mode
+    val lockSecretMode: Boolean = false,
+    val autoLockSecretOnLeave: Boolean = true,
+    val blockSecretScreenshots: Boolean = true,
+    val autoClearSecretOnClose: Boolean = false,
+    // Security & Privacy Hub
+    val smartAntiTrackingMode: SmartAntiTrackingMode = SmartAntiTrackingMode.STANDARD,
+    val httpsFirstMode: Boolean = true,
+    val gpcAndDntEnabled: Boolean = true,
+    val blockAutoRedirects: Boolean = true,
+    val askBeforeExternalApps: Boolean = true,
+    val clearDataOnExit: Boolean = false,
+    val privacyStats: PrivacyStatsState = PrivacyStatsState(),
+    // Useful Features
+    val videoAssistantEnabled: Boolean = true,
 )

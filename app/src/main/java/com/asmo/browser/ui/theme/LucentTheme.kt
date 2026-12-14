@@ -17,6 +17,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.asmo.browser.R
+import com.asmo.browser.engine.FluidMotionStyle
+import com.asmo.browser.engine.LucentGlassIntensity
 
 val GeistFontFamily: FontFamily = try {
     FontFamily(
@@ -41,6 +43,42 @@ val GeistTypography = Typography(
     labelMedium = TextStyle(fontFamily = GeistFontFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp),
     labelSmall = TextStyle(fontFamily = GeistFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 0.6.sp),
 )
+
+@Immutable
+data class LucentVisualConfig(
+    val glassIntensity: LucentGlassIntensity = LucentGlassIntensity.BALANCED,
+    val motionStyle: FluidMotionStyle = FluidMotionStyle.BUBBLY,
+    val colorfulTabAccents: Boolean = true,
+    val hapticsEnabled: Boolean = true,
+) {
+    val fillAlphaMultiplier: Float
+        get() = when (glassIntensity) {
+            LucentGlassIntensity.SUBTLE -> 0.78f
+            LucentGlassIntensity.BALANCED -> 1.0f
+            LucentGlassIntensity.VIVID -> 1.18f
+        }
+
+    val blurMultiplier: Float
+        get() = when (glassIntensity) {
+            LucentGlassIntensity.SUBTLE -> 0.72f
+            LucentGlassIntensity.BALANCED -> 1.0f
+            LucentGlassIntensity.VIVID -> 1.32f
+        }
+
+    val refractionMultiplier: Float
+        get() = when (glassIntensity) {
+            LucentGlassIntensity.SUBTLE -> 0.55f
+            LucentGlassIntensity.BALANCED -> 1.0f
+            LucentGlassIntensity.VIVID -> 1.45f
+        }
+
+    val luminanceBoost: Float
+        get() = when (glassIntensity) {
+            LucentGlassIntensity.SUBTLE -> 0.75f
+            LucentGlassIntensity.BALANCED -> 1.05f
+            LucentGlassIntensity.VIVID -> 1.35f
+        }
+}
 
 @Immutable
 data class LucentPalette(
@@ -94,64 +132,65 @@ data class LucentPalette(
 
 private val LightLucentPalette = LucentPalette(
     isDark = false,
-    normalSurfaceFill = Color(0x63EFF2F8),
-    normalElevatedFill = Color(0x88F6F8FC),
-    normalSegmentedTrack = Color(0x5CE0E5EE),
-    normalSegmentedThumb = Color(0xECFFFFFF),
-    normalBorder = Color.Black.copy(alpha = 0.09f),
-    privateSurfaceFill = Color(0x6CD8CEFA),
-    privateElevatedFill = Color(0x90E5DDFC),
-    privateSegmentedTrack = Color(0x66CFC2F5),
-    privateSegmentedThumb = Color(0xF0FAF8FF),
-    privateBorder = Color(0x304A3594),
-    innerFrostLuminance = Color.White.copy(alpha = 0.24f),
-    activeGlowColor = Color.White.copy(alpha = 0.36f),
-    hairlineDivider = Color.Black.copy(alpha = 0.09f),
-    primaryText = Color(0xFF131519),
-    secondaryText = Color(0xFF535B69),
-    subtleControlFill = Color.Black.copy(alpha = 0.06f),
-    accent = Color(0xFF2563EB),
-    privateAccent = Color(0xFF6352F5),
-    normalOverviewScrim = Color(0x7AEAEFF6),
-    privateOverviewScrim = Color(0x84DDD4F8),
-    popoverScrim = Color(0x450B1018),
-    shadowColor = Color(0x22121620),
+    normalSurfaceFill = Color(0x66F5F8FF),
+    normalElevatedFill = Color(0x8EFAFCFF),
+    normalSegmentedTrack = Color(0x5CE6ECF7),
+    normalSegmentedThumb = Color(0xF4FFFFFF),
+    normalBorder = Color.Black.copy(alpha = 0.085f),
+    privateSurfaceFill = Color(0x6EDFD5FF),
+    privateElevatedFill = Color(0x94EAE3FF),
+    privateSegmentedTrack = Color(0x66D5C9FB),
+    privateSegmentedThumb = Color(0xF6FAF8FF),
+    privateBorder = Color(0x34523BA3),
+    innerFrostLuminance = Color.White.copy(alpha = 0.34f),
+    activeGlowColor = Color.White.copy(alpha = 0.44f),
+    hairlineDivider = Color.Black.copy(alpha = 0.085f),
+    primaryText = Color(0xFF12151C),
+    secondaryText = Color(0xFF535C6B),
+    subtleControlFill = Color.Black.copy(alpha = 0.055f),
+    accent = Color(0xFF0A84FF),
+    privateAccent = Color(0xFF705CF6),
+    normalOverviewScrim = Color(0x6CF1F5FC),
+    privateOverviewScrim = Color(0x78E5DDFD),
+    popoverScrim = Color(0x400B1018),
+    shadowColor = Color(0x20121826),
     destructiveRed = Color(0xFFE53935),
 )
 
 private val DarkLucentPalette = LucentPalette(
     isDark = true,
-    normalSurfaceFill = Color(0x521C1E25),
-    normalElevatedFill = Color(0x73191B21),
-    normalSegmentedTrack = Color(0x4D17191F),
-    normalSegmentedThumb = Color(0x993B3F4C),
-    normalBorder = Color.White.copy(alpha = 0.15f),
-    privateSurfaceFill = Color(0x6132234C),
-    privateElevatedFill = Color(0x822C1F45),
-    privateSegmentedTrack = Color(0x5924193A),
-    privateSegmentedThumb = Color(0xB066509C),
-    privateBorder = Color(0x3CD9C9FF),
-    innerFrostLuminance = Color.White.copy(alpha = 0.075f),
-    activeGlowColor = Color.White.copy(alpha = 0.24f),
-    hairlineDivider = Color.White.copy(alpha = 0.10f),
-    primaryText = Color(0xFFF4F6FA),
-    secondaryText = Color(0xFFA5ACB8),
-    subtleControlFill = Color.White.copy(alpha = 0.085f),
-    accent = Color(0xFF4C8DFF),
-    privateAccent = Color(0xFFA799FF),
-    normalOverviewScrim = Color(0x7A101218),
-    privateOverviewScrim = Color(0x8A1D152E),
-    popoverScrim = Color(0x75000000),
-    shadowColor = Color(0x59000000),
-    destructiveRed = Color(0xFFFF5A52),
+    normalSurfaceFill = Color(0x58252A38),
+    normalElevatedFill = Color(0x7C232834),
+    normalSegmentedTrack = Color(0x521F232F),
+    normalSegmentedThumb = Color(0xA8464D5E),
+    normalBorder = Color.White.copy(alpha = 0.20f),
+    privateSurfaceFill = Color(0x663C295B),
+    privateElevatedFill = Color(0x8C372654),
+    privateSegmentedTrack = Color(0x5E2C1E46),
+    privateSegmentedThumb = Color(0xB8735AAD),
+    privateBorder = Color(0x4EE4D7FF),
+    innerFrostLuminance = Color.White.copy(alpha = 0.115f),
+    activeGlowColor = Color.White.copy(alpha = 0.30f),
+    hairlineDivider = Color.White.copy(alpha = 0.12f),
+    primaryText = Color(0xFFF6F8FC),
+    secondaryText = Color(0xFFB3BCCB),
+    subtleControlFill = Color.White.copy(alpha = 0.095f),
+    accent = Color(0xFF5AA2FF),
+    privateAccent = Color(0xFFB7AAFF),
+    normalOverviewScrim = Color(0x68141822),
+    privateOverviewScrim = Color(0x78231A38),
+    popoverScrim = Color(0x6C000000),
+    shadowColor = Color(0x52000000),
+    destructiveRed = Color(0xFFFF6259),
 )
 
 val LocalLucentPalette = staticCompositionLocalOf { LightLucentPalette }
 val LocalLucentPrivateMode = compositionLocalOf { false }
 val LocalLucentBackdropState = staticCompositionLocalOf<LucentBackdropState?> { null }
+val LocalLucentVisualConfig = compositionLocalOf { LucentVisualConfig() }
 
 private val LightMaterialColors = lightColorScheme(
-    primary = Color(0xFF2563EB),
+    primary = Color(0xFF0A84FF),
     onPrimary = Color.White,
     surface = Color(0xFFF5F7FA),
     onSurface = Color(0xFF14161A),
@@ -163,26 +202,30 @@ private val LightMaterialColors = lightColorScheme(
 )
 
 private val DarkMaterialColors = darkColorScheme(
-    primary = Color(0xFF4C8DFF),
+    primary = Color(0xFF5AA2FF),
     onPrimary = Color.White,
-    surface = Color(0xFF1E2024),
+    surface = Color(0xFF20242E),
     onSurface = Color(0xFFF3F4F6),
-    surfaceVariant = Color(0xFF292C32),
-    onSurfaceVariant = Color(0xFFA2A8B4),
-    background = Color(0xFF121316),
+    surfaceVariant = Color(0xFF2B303C),
+    onSurfaceVariant = Color(0xFFB0B8C8),
+    background = Color(0xFF14171E),
     onBackground = Color(0xFFF3F4F6),
-    error = Color(0xFFFF5A52),
+    error = Color(0xFFFF6259),
 )
 
 @Composable
 fun AsmoTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    visualConfig: LucentVisualConfig = LucentVisualConfig(),
     content: @Composable () -> Unit,
 ) {
     val palette = if (darkTheme) DarkLucentPalette else LightLucentPalette
     val colorScheme = if (darkTheme) DarkMaterialColors else LightMaterialColors
 
-    CompositionLocalProvider(LocalLucentPalette provides palette) {
+    CompositionLocalProvider(
+        LocalLucentPalette provides palette,
+        LocalLucentVisualConfig provides visualConfig,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = GeistTypography,

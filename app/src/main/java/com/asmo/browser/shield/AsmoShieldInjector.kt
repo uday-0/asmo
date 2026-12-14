@@ -11,6 +11,7 @@ object AsmoShieldInjector {
         shieldEnabled: Boolean,
         isSitePaused: Boolean,
         blockPopups: Boolean,
+        strictAntiTracking: Boolean = false,
     ): String {
         val activeBlocking = shieldEnabled && !isSitePaused
         if (!activeBlocking) {
@@ -44,7 +45,12 @@ object AsmoShieldInjector {
         }
 
         val blockedDomainsJson = JSONArray()
-        compiled.blockedDomains.forEach { blockedDomainsJson.put(it) }
+        val combinedBlockedDomains = if (strictAntiTracking) {
+            compiled.blockedDomains + STRICT_TRACKER_DOMAINS
+        } else {
+            compiled.blockedDomains
+        }
+        combinedBlockedDomains.forEach { blockedDomainsJson.put(it) }
 
         val exceptionDomainsJson = JSONArray()
         compiled.exceptionDomains.forEach { exceptionDomainsJson.put(it) }
@@ -395,4 +401,18 @@ object AsmoShieldInjector {
           return total + ':' + delta;
         })();
     """.trimIndent()
+
+    private val STRICT_TRACKER_DOMAINS = setOf(
+        "google-analytics.com",
+        "googletagmanager.com",
+        "connect.facebook.net",
+        "analytics.tiktok.com",
+        "segment.io",
+        "cdn.segment.com",
+        "mixpanel.com",
+        "api.mixpanel.com",
+        "amplitude.com",
+        "bat.bing.com",
+        "clarity.ms",
+    )
 }

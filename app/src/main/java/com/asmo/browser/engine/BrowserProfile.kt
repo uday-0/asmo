@@ -4,14 +4,16 @@ enum class ProfileIconKey(
     val wireKey: String,
     val label: String,
 ) {
-    CIRCLE("circle", "Circle"),
-    RING("ring", "Ring"),
-    DIAMOND("diamond", "Diamond"),
-    SQUARE("square", "Square"),
-    TRIANGLE("triangle", "Triangle"),
-    HEXAGON("hexagon", "Hexagon"),
-    CROSS("cross", "Cross"),
-    ORBIT("orbit", "Orbit"),
+    PERSON("person", "Person"),
+    BRIEFCASE("briefcase", "Work"),
+    GRAD_CAP("grad_cap", "Study"),
+    GLOBE("globe", "Globe"),
+    ROCKET("rocket", "Rocket"),
+    STAR("star", "Star"),
+    SPARKLES("sparkles", "Sparkles"),
+    GAMEPAD("gamepad", "Games"),
+    CODE("code", "Code"),
+    HEART("heart", "Heart"),
     ;
 
     companion object {
@@ -19,15 +21,16 @@ enum class ProfileIconKey(
             val normalized = key?.trim()?.lowercase()
             return entries.firstOrNull { it.wireKey == normalized }
                 ?: when (normalized) {
-                    "person" -> CIRCLE
-                    "briefcase" -> SQUARE
-                    "phone" -> DIAMOND
-                    "building" -> HEXAGON
-                    "rocket" -> TRIANGLE
-                    "star" -> ORBIT
-                    "book" -> RING
-                    "code" -> CROSS
-                    else -> CIRCLE
+                    "circle" -> PERSON
+                    "square" -> BRIEFCASE
+                    "ring", "book" -> GRAD_CAP
+                    "diamond" -> GLOBE
+                    "triangle" -> ROCKET
+                    "orbit" -> STAR
+                    "hexagon", "building" -> SPARKLES
+                    "phone" -> GAMEPAD
+                    "cross" -> CODE
+                    else -> PERSON
                 }
         }
     }
@@ -46,19 +49,19 @@ data class BrowserProfile(
         val DEFAULT_PROFILE = BrowserProfile(
             id = DEFAULT_PROFILE_ID,
             name = "Personal",
-            iconKey = ProfileIconKey.CIRCLE,
-            accentTint = 0xFF2563EBL,
+            iconKey = ProfileIconKey.PERSON,
+            accentTint = 0xFF0A84FFL,
             isDefault = true,
         )
 
         val ACCENT_OPTIONS = listOf(
-            0xFF2563EBL, // Blue
-            0xFF635BFFL, // Indigo
-            0xFF10B981L, // Emerald
-            0xFFF59E0BL, // Amber
-            0xFFEC4899L, // Rose
-            0xFF8B5CF6L, // Violet
-            0xFF06B6D4L, // Cyan
+            0xFF0A84FFL, // iOS Sky Blue
+            0xFFFF4F79L, // Coral Pink
+            0xFF28CD8AL, // Fresh Mint
+            0xFFFF9F0AL, // Bright Amber
+            0xFF5E5CE6L, // Indigo
+            0xFFBF5AF2L, // Lavender
+            0xFF32ADE6L, // Cyan
         )
     }
 }

@@ -2,8 +2,11 @@ package com.asmo.browser.engine
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.view.View
 import com.asmo.browser.config.AppConfig
 import com.asmo.browser.shield.ShieldRuleRepository
+import com.asmo.browser.video.WebVideoState
+import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -40,6 +43,19 @@ class BrowserTabManager(
     private val _bottomBackdropBitmap = MutableStateFlow<Bitmap?>(null)
     val bottomBackdropBitmap: StateFlow<Bitmap?> = _bottomBackdropBitmap.asStateFlow()
 
+    private val _activeVideoState = MutableStateFlow(WebVideoState())
+    val activeVideoState: StateFlow<WebVideoState> = _activeVideoState.asStateFlow()
+
+    private val _pendingSslWarning = MutableStateFlow<PendingSslWarning?>(null)
+    val pendingSslWarning: StateFlow<PendingSslWarning?> = _pendingSslWarning.asStateFlow()
+
+    private val _pendingExternalAppUri = MutableStateFlow<String?>(null)
+    val pendingExternalAppUri: StateFlow<String?> = _pendingExternalAppUri.asStateFlow()
+
+    private val _customVideoView = MutableStateFlow<Pair<View, () -> Unit>?>(null)
+    val customVideoView: StateFlow<Pair<View, () -> Unit>?> = _customVideoView.asStateFlow()
+
+    private val allowedHttpHosts = mutableSetOf<String>()
     private var lastStripHeightPx: Int = 180
     private var footerLiftCssPx: Int = 82
     private var footerScrollPadCssPx: Int = 92
@@ -57,6 +73,7 @@ class BrowserTabManager(
             privateTabs = emptyList(),
             activeNormalTabIds = emptyMap(),
             activePrivateTabId = null,
+            isSecretLocked = loadedPreferences.lockSecretMode,
             preferences = loadedPreferences,
             shieldState = initialShieldState,
         )
@@ -92,7 +109,11 @@ class BrowserTabManager(
         val wpeCtx = sharedWpeContext ?: WPEContext(appContext).also { sharedWpeContext = it }
         val created = AsmoWebView(wpeCtx)
         session.webView = created
-        session.controller.updateRuntimePolicy(buildRuntimePolicy(), reapplyShield = false)
+        session.controller.updateRuntimePolicy(
+            policy = buildRuntimePolicy(),
+            httpAllowedHosts = allowedHttpHosts.toSet(),
+            reapplyShield = false,
+        )
         session.controller.attach(created)
         return created
     }
@@ -292,6 +313,13 @@ class BrowserTabManager(
         runCatching {
             sharedWpeContext?.cookieManager?.removeAllCookies(WPECallback { _ -> })
         }
+        runCatching {
+            appContext.cacheDir.listFiles()?.forEach { file ->
+                if (file.name != "updates") {
+                    file.deleteRecursively()
+                }
+            }
+        }
         _bottomBackdropBitmap.value = null
         if (closeOpenTabs) {
             closeAllTabsInCurrentSpace()
@@ -302,6 +330,226 @@ class BrowserTabManager(
                 }
             }
         }
+    }
+
+    fun clearDataOnExitIfConfigured() {
+        val prefs = _workspaceState.value.preferences
+        if (prefs.clearDataOnExit) {
+            runCatching {
+                sharedWpeContext?.cookieManager?.removeAllCookies(WPECallback { _ -> })
+            }
+            runCatching {
+                appContext.cacheDir.listFiles()?.forEach { file ->
+                    if (file.name != "updates") {
+                        file.deleteRecursively()
+                    }
+                }
+            }
+        }
+        if (prefs.autoClearSecretOnClose) {
+            val secretIds = _workspaceState.value.privateTabs.map { it.id }
+            secretIds.forEach { destroySession(it) }
+        }
+    }
+
+    // Visuals & Motion Preferences
+    fun setHomeGradientPreset(preset: HomeGradientPreset) {
+        if (_workspaceState.value.preferences.homeGradientPreset == preset) return
+        preferencesStore.saveHomeGradientPreset(preset)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(homeGradientPreset = preset)) }
+    }
+
+    fun setLucentGlassIntensity(intensity: LucentGlassIntensity) {
+        if (_workspaceState.value.preferences.lucentGlassIntensity == intensity) return
+        preferencesStore.saveLucentGlassIntensity(intensity)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(lucentGlassIntensity = intensity)) }
+    }
+
+    fun setColorfulTabAccents(enabled: Boolean) {
+        if (_workspaceState.value.preferences.colorfulTabAccents == enabled) return
+        preferencesStore.saveColorfulTabAccents(enabled)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(colorfulTabAccents = enabled)) }
+    }
+
+    fun setFluidMotionStyle(style: FluidMotionStyle) {
+        if (_workspaceState.value.preferences.fluidMotionStyle == style) return
+        preferencesStore.saveFluidMotionStyle(style)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(fluidMotionStyle = style)) }
+    }
+
+    fun setHapticsEnabled(enabled: Boolean) {
+        if (_workspaceState.value.preferences.hapticsEnabled == enabled) return
+        preferencesStore.saveHapticsEnabled(enabled)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(hapticsEnabled = enabled)) }
+    }
+
+    // Secret Mode Lock & Privacy Hygiene
+    fun setLockSecretMode(enabled: Boolean) {
+        preferencesStore.saveLockSecretMode(enabled)
+        _workspaceState.update { current ->
+            current.copy(
+                preferences = current.preferences.copy(lockSecretMode = enabled),
+                isSecretLocked = if (!enabled) false else current.isSecretLocked,
+            )
+        }
+    }
+
+    fun unlockSecretMode() {
+        _workspaceState.update { it.copy(isSecretLocked = false) }
+    }
+
+    fun onAppBackgrounded() {
+        val state = _workspaceState.value
+        if (state.preferences.lockSecretMode && state.preferences.autoLockSecretOnLeave) {
+            _workspaceState.update { it.copy(isSecretLocked = true) }
+        }
+    }
+
+    fun setAutoLockSecretOnLeave(enabled: Boolean) {
+        preferencesStore.saveAutoLockSecretOnLeave(enabled)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(autoLockSecretOnLeave = enabled)) }
+    }
+
+    fun setBlockSecretScreenshots(enabled: Boolean) {
+        preferencesStore.saveBlockSecretScreenshots(enabled)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(blockSecretScreenshots = enabled)) }
+    }
+
+    fun setAutoClearSecretOnClose(enabled: Boolean) {
+        preferencesStore.saveAutoClearSecretOnClose(enabled)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(autoClearSecretOnClose = enabled)) }
+    }
+
+    fun resetSecretMode() {
+        val secretIds = _workspaceState.value.privateTabs.map { it.id }
+        secretIds.forEach { destroySession(it) }
+        runCatching {
+            sharedWpeContext?.cookieManager?.removeAllCookies(WPECallback { _ -> })
+        }
+        preferencesStore.saveLockSecretMode(false)
+        _workspaceState.update { current ->
+            val fallbackProfileId = current.activeProfileId
+            val normalList = current.profileTabs[fallbackProfileId].orEmpty()
+            val ensuredTabs = if (normalList.isEmpty()) {
+                val fresh = buildTabRecord(id = newTabId(), url = "", isPrivate = false)
+                createSession(tab = fresh, profileId = fallbackProfileId, isPrivate = false)
+                listOf(fresh)
+            } else {
+                normalList
+            }
+            val nextNormalId = current.activeNormalTabIds[fallbackProfileId]
+                ?.takeIf { id -> ensuredTabs.any { it.id == id } }
+                ?: ensuredTabs.first().id
+
+            current.copy(
+                isPrivateMode = false,
+                privateTabs = emptyList(),
+                activePrivateTabId = null,
+                isSecretLocked = false,
+                profileTabs = current.profileTabs + (fallbackProfileId to ensuredTabs),
+                activeNormalTabIds = current.activeNormalTabIds + (fallbackProfileId to nextNormalId),
+                preferences = current.preferences.copy(lockSecretMode = false),
+            )
+        }
+        syncActiveVideoState()
+    }
+
+    // Security & Privacy Hub Controls
+    fun setSmartAntiTrackingMode(mode: SmartAntiTrackingMode) {
+        if (_workspaceState.value.preferences.smartAntiTrackingMode == mode) return
+        preferencesStore.saveSmartAntiTrackingMode(mode)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(smartAntiTrackingMode = mode)) }
+        broadcastRuntimePolicy(reapplyShield = true)
+    }
+
+    fun setHttpsFirstMode(enabled: Boolean) {
+        if (_workspaceState.value.preferences.httpsFirstMode == enabled) return
+        preferencesStore.saveHttpsFirstMode(enabled)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(httpsFirstMode = enabled)) }
+        broadcastRuntimePolicy(reapplyShield = false)
+    }
+
+    fun setGpcAndDntEnabled(enabled: Boolean) {
+        if (_workspaceState.value.preferences.gpcAndDntEnabled == enabled) return
+        preferencesStore.saveGpcAndDntEnabled(enabled)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(gpcAndDntEnabled = enabled)) }
+        broadcastRuntimePolicy(reapplyShield = false)
+    }
+
+    fun setBlockAutoRedirects(enabled: Boolean) {
+        if (_workspaceState.value.preferences.blockAutoRedirects == enabled) return
+        preferencesStore.saveBlockAutoRedirects(enabled)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(blockAutoRedirects = enabled)) }
+        broadcastRuntimePolicy(reapplyShield = false)
+    }
+
+    fun setAskBeforeExternalApps(enabled: Boolean) {
+        if (_workspaceState.value.preferences.askBeforeExternalApps == enabled) return
+        preferencesStore.saveAskBeforeExternalApps(enabled)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(askBeforeExternalApps = enabled)) }
+        broadcastRuntimePolicy(reapplyShield = false)
+    }
+
+    fun setClearDataOnExit(enabled: Boolean) {
+        if (_workspaceState.value.preferences.clearDataOnExit == enabled) return
+        preferencesStore.saveClearDataOnExit(enabled)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(clearDataOnExit = enabled)) }
+    }
+
+    fun resetPrivacyStats() {
+        val reset = preferencesStore.resetPrivacyStats()
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(privacyStats = reset)) }
+    }
+
+    fun resolveSslWarning(proceed: Boolean) {
+        val current = _pendingSslWarning.value ?: return
+        _pendingSslWarning.value = null
+        if (proceed) {
+            current.proceed()
+        } else {
+            current.cancel()
+        }
+    }
+
+    fun allowHttpFallbackFromSslWarning(originalHttpUrl: String) {
+        val current = _pendingSslWarning.value
+        _pendingSslWarning.value = null
+        current?.cancel()
+        val host = UrlResolver.extractRawHost(originalHttpUrl)
+        if (host != null) {
+            allowedHttpHosts += host
+            broadcastRuntimePolicy(reapplyShield = false)
+        }
+        activeController()?.loadUrl(originalHttpUrl)
+    }
+
+    fun dismissExternalAppPrompt() {
+        _pendingExternalAppUri.value = null
+    }
+
+    // Video Assistant Actions
+    fun setVideoAssistantEnabled(enabled: Boolean) {
+        if (_workspaceState.value.preferences.videoAssistantEnabled == enabled) return
+        preferencesStore.saveVideoAssistantEnabled(enabled)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(videoAssistantEnabled = enabled)) }
+        if (!enabled) {
+            _activeVideoState.value = WebVideoState()
+        }
+        broadcastRuntimePolicy(reapplyShield = false)
+    }
+
+    fun videoTogglePlay() = activeController()?.videoTogglePlay() ?: Unit
+    fun videoSeekBy(deltaSec: Float) = activeController()?.videoSeekBy(deltaSec) ?: Unit
+    fun videoSeekTo(targetSec: Float) = activeController()?.videoSeekTo(targetSec) ?: Unit
+    fun videoCycleSpeed() = activeController()?.videoCycleSpeed() ?: Unit
+    fun videoToggleMute() = activeController()?.videoToggleMute() ?: Unit
+    fun videoToggleAspectFill() = activeController()?.videoToggleAspectFill() ?: Unit
+    fun videoSetFullscreen(enable: Boolean) = activeController()?.videoSetFullscreen(enable) ?: Unit
+
+    fun dismissCustomVideoView() {
+        val pair = _customVideoView.value ?: return
+        _customVideoView.value = null
+        runCatching { pair.second.invoke() }
     }
 
     fun toggleActiveTabBookmark(): Boolean {
@@ -409,6 +657,7 @@ class BrowserTabManager(
                 )
             }
         }
+        syncActiveVideoState()
     }
 
     fun switchAdjacentTab(delta: Int): Boolean {
@@ -470,6 +719,9 @@ class BrowserTabManager(
                 )
             }
         }
+        if (switchToNew) {
+            syncActiveVideoState()
+        }
         return newTab.id
     }
 
@@ -485,6 +737,7 @@ class BrowserTabManager(
         destroySession(tabId)
 
         if (isPrivateTab) {
+            val remainingSecretCount = state.privateTabs.count { it.id != tabId }
             _workspaceState.update { current ->
                 val idx = current.privateTabs.indexOfFirst { it.id == tabId }
                 val remaining = current.privateTabs.filterNot { it.id == tabId }
@@ -499,6 +752,10 @@ class BrowserTabManager(
                     activePrivateTabId = nextActive,
                 )
             }
+            if (remainingSecretCount == 0 && state.preferences.autoClearSecretOnClose) {
+                runCatching { sharedWpeContext?.cookieManager?.removeAllCookies(WPECallback { _ -> }) }
+            }
+            syncActiveVideoState()
             return
         }
 
@@ -545,6 +802,10 @@ class BrowserTabManager(
                     activePrivateTabId = null,
                 )
             }
+            if (state.preferences.autoClearSecretOnClose) {
+                runCatching { sharedWpeContext?.cookieManager?.removeAllCookies(WPECallback { _ -> }) }
+            }
+            syncActiveVideoState()
         } else {
             val profileId = state.activeProfileId
             state.profileTabs[profileId].orEmpty().forEach { destroySession(it.id) }
@@ -566,8 +827,10 @@ class BrowserTabManager(
     fun setPrivateMode(enabled: Boolean) {
         if (_workspaceState.value.isPrivateMode == enabled) return
         captureActiveTabPreview()
+        val wasPrivate = _workspaceState.value.isPrivateMode
         _workspaceState.update { current ->
             if (!enabled) {
+                val shouldAutoLock = current.preferences.lockSecretMode && current.preferences.autoLockSecretOnLeave
                 val profileId = current.activeProfileId
                 val existing = current.profileTabs[profileId].orEmpty()
                 if (existing.isEmpty()) {
@@ -579,16 +842,24 @@ class BrowserTabManager(
                     createSession(tab = fresh, profileId = profileId, isPrivate = false)
                     current.copy(
                         isPrivateMode = false,
+                        isSecretLocked = if (wasPrivate && shouldAutoLock) true else current.isSecretLocked,
                         profileTabs = current.profileTabs + (profileId to listOf(fresh)),
                         activeNormalTabIds = current.activeNormalTabIds + (profileId to fresh.id),
                     )
                 } else {
-                    current.copy(isPrivateMode = false)
+                    current.copy(
+                        isPrivateMode = false,
+                        isSecretLocked = if (wasPrivate && shouldAutoLock) true else current.isSecretLocked,
+                    )
                 }
             } else {
                 current.copy(isPrivateMode = true)
             }
         }
+        if (wasPrivate && !enabled && _workspaceState.value.preferences.autoClearSecretOnClose) {
+            runCatching { sharedWpeContext?.cookieManager?.removeAllCookies(WPECallback { _ -> }) }
+        }
+        syncActiveVideoState()
     }
 
     fun ensureTabBeforeLeavingOverview() {
@@ -724,14 +995,46 @@ class BrowserTabManager(
             enableJavaScript = prefs.enableJavaScript,
             footerLiftCssPx = footerLiftCssPx,
             footerScrollPadCssPx = footerScrollPadCssPx,
+            smartAntiTrackingMode = prefs.smartAntiTrackingMode,
+            httpsFirstMode = prefs.httpsFirstMode,
+            gpcAndDntEnabled = prefs.gpcAndDntEnabled,
+            blockAutoRedirects = prefs.blockAutoRedirects,
+            askBeforeExternalApps = prefs.askBeforeExternalApps,
+            videoAssistantEnabled = prefs.videoAssistantEnabled,
         )
     }
 
     private fun broadcastRuntimePolicy(reapplyShield: Boolean) {
         val policy = buildRuntimePolicy()
+        val allowed = allowedHttpHosts.toSet()
         sessions.values.forEach { session ->
-            session.controller.updateRuntimePolicy(policy, reapplyShield = reapplyShield)
+            session.controller.updateRuntimePolicy(
+                policy = policy,
+                httpAllowedHosts = allowed,
+                reapplyShield = reapplyShield,
+            )
         }
+    }
+
+    private fun syncActiveVideoState() {
+        _activeVideoState.value = activeController()?.videoState?.value ?: WebVideoState()
+        _pendingSslWarning.value = null
+        _pendingExternalAppUri.value = null
+    }
+
+    private fun bumpPrivacyStats(
+        trackersDelta: Long = 0L,
+        popupsDelta: Long = 0L,
+        httpsDelta: Long = 0L,
+        adActivityDelta: Int = 0,
+    ) {
+        val updated = preferencesStore.incrementPrivacyCounters(
+            trackersDelta = trackersDelta,
+            popupsDelta = popupsDelta,
+            httpsDelta = httpsDelta,
+            adActivityDelta = adActivityDelta,
+        )
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(privacyStats = updated)) }
     }
 
     private fun createSession(
@@ -743,9 +1046,51 @@ class BrowserTabManager(
             initialUrl = tab.url,
             shieldRepository = shieldRepository,
         )
-        controller.updateRuntimePolicy(buildRuntimePolicy(), reapplyShield = false)
+        controller.updateRuntimePolicy(
+            policy = buildRuntimePolicy(),
+            httpAllowedHosts = allowedHttpHosts.toSet(),
+            reapplyShield = false,
+        )
         controller.onShieldBlockedDelta = { delta ->
             shieldRepository.addBlockedDelta(delta)
+            bumpPrivacyStats(adActivityDelta = delta.toInt())
+        }
+        controller.onTrackersStrippedDelta = { delta ->
+            bumpPrivacyStats(trackersDelta = delta)
+        }
+        controller.onPopupsBlockedDelta = { delta ->
+            bumpPrivacyStats(popupsDelta = delta)
+        }
+        controller.onHttpsUpgradeDetected = {
+            bumpPrivacyStats(httpsDelta = 1L)
+        }
+        controller.onExternalAppRequested = { uri ->
+            if (_workspaceState.value.activeTabId == tab.id) {
+                _pendingExternalAppUri.value = uri
+            }
+        }
+        controller.onSslWarning = { warning ->
+            if (_workspaceState.value.activeTabId == tab.id) {
+                _pendingSslWarning.value = warning
+            } else {
+                warning.cancel()
+            }
+        }
+        controller.onCustomViewStateChanged = { customView, hideCallback ->
+            if (_workspaceState.value.activeTabId == tab.id) {
+                _customVideoView.value = if (customView != null && hideCallback != null) {
+                    customView to hideCallback
+                } else {
+                    null
+                }
+            } else if (hideCallback != null) {
+                hideCallback.invoke()
+            }
+        }
+        controller.onVideoStateChanged = { nextVideo ->
+            if (_workspaceState.value.activeTabId == tab.id) {
+                _activeVideoState.value = nextVideo
+            }
         }
         controller.onPageVisualReady = {
             if (_workspaceState.value.activeTabId == tab.id) {

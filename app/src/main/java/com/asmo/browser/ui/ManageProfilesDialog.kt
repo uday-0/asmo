@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,12 +42,13 @@ import androidx.compose.ui.window.Dialog
 import com.asmo.browser.engine.BrowserProfile
 import com.asmo.browser.engine.ProfileIconKey
 import com.asmo.browser.ui.components.AsmoIcons
-import com.asmo.browser.ui.components.GeometricProfileIcon
+import com.asmo.browser.ui.components.ProfileBadgeIcon
 import com.asmo.browser.ui.theme.GeistFontFamily
 import com.asmo.browser.ui.theme.LocalLucentPalette
 import com.asmo.browser.ui.theme.LocalLucentPrivateMode
 import com.asmo.browser.ui.theme.LucentCapsule
 import com.asmo.browser.ui.theme.LucentDialogSurface
+import com.asmo.browser.ui.theme.rememberLucentHapticTrigger
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -56,8 +58,9 @@ fun CreateProfileDialog(
 ) {
     val palette = LocalLucentPalette.current
     val isPrivateMode = LocalLucentPrivateMode.current
+    val haptics = rememberLucentHapticTrigger()
     var name by remember { mutableStateOf("") }
-    var selectedIcon by remember { mutableStateOf(ProfileIconKey.RING) }
+    var selectedIcon by remember { mutableStateOf(ProfileIconKey.BRIEFCASE) }
     var selectedTint by remember { mutableLongStateOf(BrowserProfile.ACCENT_OPTIONS.first()) }
     val trimmedName = name.trim()
 
@@ -71,13 +74,24 @@ fun CreateProfileDialog(
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Text(
-                    text = "New Profile",
-                    fontFamily = GeistFontFamily,
-                    color = palette.primaryText,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    ProfileBadgeIcon(
+                        iconKey = selectedIcon,
+                        accentTint = selectedTint,
+                        badgeSize = 36.dp,
+                        iconSize = 19.dp,
+                    )
+                    Text(
+                        text = "New Profile",
+                        fontFamily = GeistFontFamily,
+                        color = palette.primaryText,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
 
                 Box(
                     modifier = Modifier
@@ -107,15 +121,15 @@ fun CreateProfileDialog(
                             color = palette.primaryText,
                             fontSize = 15.sp,
                         ),
-                        cursorBrush = SolidColor(palette.accent),
+                        cursorBrush = SolidColor(Color(selectedTint)),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
 
-                // 8 Geometric Shape Picker
+                // 10 iOS-Style Symbol Picker
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "MARK",
+                        text = "ICON",
                         fontFamily = GeistFontFamily,
                         color = palette.secondaryText,
                         fontSize = 11.sp,
@@ -131,36 +145,40 @@ fun CreateProfileDialog(
                             val isSelected = iconKey == selectedIcon
                             Box(
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(42.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (isSelected) accentColor.copy(alpha = 0.20f)
+                                        if (isSelected) accentColor.copy(alpha = 0.22f)
                                         else palette.subtleControlFill,
                                     )
                                     .then(
                                         if (isSelected) {
-                                            Modifier.border(BorderStroke(1.5.dp, accentColor), CircleShape)
+                                            Modifier.border(BorderStroke(1.6.dp, accentColor), CircleShape)
                                         } else {
                                             Modifier
                                         },
                                     )
-                                    .clickable { selectedIcon = iconKey },
+                                    .clickable {
+                                        haptics(HapticFeedbackType.TextHandleMove)
+                                        selectedIcon = iconKey
+                                    },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                GeometricProfileIcon(
-                                    iconKey = iconKey,
+                                Icon(
+                                    imageVector = AsmoIcons.profileVector(iconKey),
+                                    contentDescription = iconKey.label,
                                     tint = if (isSelected) accentColor else palette.primaryText,
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(19.dp),
                                 )
                             }
                         }
                     }
                 }
 
-                // Accent Tint Picker
+                // Bright Accent Badge Color Picker
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "TINT",
+                        text = "COLOR",
                         fontFamily = GeistFontFamily,
                         color = palette.secondaryText,
                         fontSize = 11.sp,
@@ -176,7 +194,7 @@ fun CreateProfileDialog(
                             val isSelected = tintOption == selectedTint
                             Box(
                                 modifier = Modifier
-                                    .size(30.dp)
+                                    .size(32.dp)
                                     .clip(CircleShape)
                                     .background(color)
                                     .then(
@@ -186,7 +204,10 @@ fun CreateProfileDialog(
                                             Modifier
                                         },
                                     )
-                                    .clickable { selectedTint = tintOption },
+                                    .clickable {
+                                        haptics(HapticFeedbackType.TextHandleMove)
+                                        selectedTint = tintOption
+                                    },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (isSelected) {
@@ -224,12 +245,13 @@ fun CreateProfileDialog(
                     LucentCapsule(
                         onClick = {
                             if (trimmedName.isNotEmpty()) {
+                                haptics(HapticFeedbackType.TextHandleMove)
                                 onCreate(trimmedName, selectedIcon, selectedTint)
                             }
                         },
                         enabled = trimmedName.isNotEmpty(),
                         fillColorOverride = if (trimmedName.isNotEmpty()) {
-                            palette.accent
+                            Color(selectedTint)
                         } else {
                             palette.subtleControlFill
                         },
@@ -261,6 +283,7 @@ fun ManageProfilesDialog(
     onDismiss: () -> Unit,
 ) {
     val palette = LocalLucentPalette.current
+    val haptics = rememberLucentHapticTrigger()
 
     Dialog(onDismissRequest = onDismiss) {
         LucentDialogSurface(
@@ -287,7 +310,6 @@ fun ManageProfilesDialog(
                         .background(palette.subtleControlFill),
                 ) {
                     profiles.forEachIndexed { index, profile ->
-                        val tint = Color(profile.accentTint)
                         val tabCount = profileTabCounts[profile.id] ?: 0
                         Row(
                             modifier = Modifier
@@ -295,19 +317,12 @@ fun ManageProfilesDialog(
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .background(tint.copy(alpha = 0.16f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                GeometricProfileIcon(
-                                    iconKey = profile.iconKey,
-                                    tint = tint,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                            }
+                            ProfileBadgeIcon(
+                                iconKey = profile.iconKey,
+                                accentTint = profile.accentTint,
+                                badgeSize = 32.dp,
+                                iconSize = 17.dp,
+                            )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -325,9 +340,12 @@ fun ManageProfilesDialog(
                                         if (profile.id == activeProfileId) append(" • Active")
                                         if (profile.isDefault) append(" • Default")
                                     },
-                                    fontFamily = GeistFontFamily,
-                                    color = palette.secondaryText,
-                                    fontSize = 12.sp,
+                                    style = TextStyle(
+                                        fontFamily = GeistFontFamily,
+                                        fontFeatureSettings = "tnum",
+                                        color = palette.secondaryText,
+                                        fontSize = 12.sp,
+                                    ),
                                 )
                             }
                             if (!profile.isDefault) {
@@ -335,7 +353,10 @@ fun ManageProfilesDialog(
                                     modifier = Modifier
                                         .size(32.dp)
                                         .clip(CircleShape)
-                                        .clickable { onDeleteProfile(profile.id) },
+                                        .clickable {
+                                            haptics(HapticFeedbackType.TextHandleMove)
+                                            onDeleteProfile(profile.id)
+                                        },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
@@ -351,7 +372,7 @@ fun ManageProfilesDialog(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 56.dp)
+                                    .padding(start = 58.dp)
                                     .height(0.75.dp)
                                     .background(palette.hairlineDivider),
                             )

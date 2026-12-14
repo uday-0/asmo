@@ -1,9 +1,10 @@
 package com.asmo.browser.ui.theme
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,40 +31,62 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.asmo.browser.engine.FluidMotionStyle
 
 object LucentMotion {
-    fun <T> collapseSpring() = spring<T>(
-        dampingRatio = 0.85f,
-        stiffness = 380f,
-    )
+    fun <T> collapseSpring(style: FluidMotionStyle = FluidMotionStyle.BUBBLY): FiniteAnimationSpec<T> = when (style) {
+        FluidMotionStyle.BUBBLY -> spring(dampingRatio = 0.85f, stiffness = 380f)
+        FluidMotionStyle.CRISP -> spring(dampingRatio = 0.94f, stiffness = 520f)
+        FluidMotionStyle.REDUCED -> tween(durationMillis = 120)
+    }
 
-    fun <T> snappySpring() = spring<T>(
-        dampingRatio = 0.76f,
-        stiffness = 400f,
-    )
+    fun <T> snappySpring(style: FluidMotionStyle = FluidMotionStyle.BUBBLY): FiniteAnimationSpec<T> = when (style) {
+        FluidMotionStyle.BUBBLY -> spring(dampingRatio = 0.76f, stiffness = 400f)
+        FluidMotionStyle.CRISP -> spring(dampingRatio = 0.92f, stiffness = 560f)
+        FluidMotionStyle.REDUCED -> tween(durationMillis = 110)
+    }
 
-    fun <T> bubblySpring() = spring<T>(
-        dampingRatio = 0.55f,
-        stiffness = 420f,
-    )
+    fun <T> bubblySpring(style: FluidMotionStyle = FluidMotionStyle.BUBBLY): FiniteAnimationSpec<T> = when (style) {
+        FluidMotionStyle.BUBBLY -> spring(dampingRatio = 0.55f, stiffness = 420f)
+        FluidMotionStyle.CRISP -> spring(dampingRatio = 0.86f, stiffness = 560f)
+        FluidMotionStyle.REDUCED -> tween(durationMillis = 110)
+    }
 
-    fun <T> tabSlideSpring() = spring<T>(
-        dampingRatio = 0.82f,
-        stiffness = 420f,
-    )
+    fun <T> tabSlideSpring(style: FluidMotionStyle = FluidMotionStyle.BUBBLY): FiniteAnimationSpec<T> = when (style) {
+        FluidMotionStyle.BUBBLY -> spring(dampingRatio = 0.82f, stiffness = 420f)
+        FluidMotionStyle.CRISP -> spring(dampingRatio = 0.94f, stiffness = 560f)
+        FluidMotionStyle.REDUCED -> tween(durationMillis = 120)
+    }
 
-    fun <T> playfulSpring() = spring<T>(
-        dampingRatio = 0.68f,
-        stiffness = 380f,
-    )
+    fun <T> playfulSpring(style: FluidMotionStyle = FluidMotionStyle.BUBBLY): FiniteAnimationSpec<T> = when (style) {
+        FluidMotionStyle.BUBBLY -> spring(dampingRatio = 0.68f, stiffness = 380f)
+        FluidMotionStyle.CRISP -> spring(dampingRatio = 0.90f, stiffness = 520f)
+        FluidMotionStyle.REDUCED -> tween(durationMillis = 110)
+    }
 
-    fun <T> gridReflowSpring() = spring<T>(
-        dampingRatio = 0.78f,
-        stiffness = 460f,
-    )
+    fun <T> gridReflowSpring(style: FluidMotionStyle = FluidMotionStyle.BUBBLY): FiniteAnimationSpec<T> = when (style) {
+        FluidMotionStyle.BUBBLY -> spring(dampingRatio = 0.78f, stiffness = 460f)
+        FluidMotionStyle.CRISP -> spring(dampingRatio = 0.94f, stiffness = 600f)
+        FluidMotionStyle.REDUCED -> tween(durationMillis = 110)
+    }
+}
+
+@Composable
+fun rememberLucentHapticTrigger(): (HapticFeedbackType) -> Unit {
+    val haptics = LocalHapticFeedback.current
+    val enabled = LocalLucentVisualConfig.current.hapticsEnabled
+    return remember(haptics, enabled) {
+        { type ->
+            if (enabled) {
+                haptics.performHapticFeedback(type)
+            }
+        }
+    }
 }
 
 @Composable
@@ -88,12 +111,18 @@ fun LucentSurface(
     val palette = LocalLucentPalette.current
     val isPrivateMode = LocalLucentPrivateMode.current
     val backdropState = LocalLucentBackdropState.current
+    val visualConfig = LocalLucentVisualConfig.current
 
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScaleTarget = if (isPressed && enabled && onClick != null) {
+        if (visualConfig.motionStyle == FluidMotionStyle.REDUCED) 0.985f else 0.945f
+    } else {
+        1f
+    }
     val pressScale by animateFloatAsState(
-        targetValue = if (isPressed && enabled && onClick != null) 0.945f else 1f,
-        animationSpec = LucentMotion.bubblySpring(),
+        targetValue = pressScaleTarget,
+        animationSpec = LucentMotion.bubblySpring(visualConfig.motionStyle),
         label = "lucentBubblyPressScale",
     )
 
@@ -101,35 +130,42 @@ fun LucentSurface(
         .coerceAtLeast(glowIntensity.coerceIn(0f, 1f))
     val animatedGlow by animateFloatAsState(
         targetValue = combinedGlowTarget,
-        animationSpec = LucentMotion.bubblySpring(),
+        animationSpec = LucentMotion.bubblySpring(visualConfig.motionStyle),
         label = "lucentLuminescenceGlow",
     )
 
-    val targetFill = fillColorOverride ?: palette.surfaceFill(
+    val baseFill = fillColorOverride ?: palette.surfaceFill(
         isPrivate = isPrivateMode,
         elevated = elevated,
     )
+    val targetFill = if (fillColorOverride != null) {
+        fillColorOverride
+    } else {
+        baseFill.copy(alpha = (baseFill.alpha * visualConfig.fillAlphaMultiplier).coerceIn(0.18f, 0.94f))
+    }
     val animatedFill by animateColorAsState(
         targetValue = targetFill,
-        animationSpec = LucentMotion.snappySpring(),
+        animationSpec = LucentMotion.snappySpring(visualConfig.motionStyle),
         label = "lucentSurfaceFill",
     )
 
     val targetBorder = borderColorOverride ?: palette.hairlineBorder(isPrivateMode)
     val animatedBorder by animateColorAsState(
         targetValue = targetBorder.copy(
-            alpha = (targetBorder.alpha + animatedGlow * 0.24f).coerceIn(0f, 0.65f),
+            alpha = (targetBorder.alpha + animatedGlow * 0.26f).coerceIn(0f, 0.72f),
         ),
-        animationSpec = LucentMotion.snappySpring(),
+        animationSpec = LucentMotion.snappySpring(visualConfig.motionStyle),
         label = "lucentSurfaceBorder",
     )
 
-    val opticalStyle = remember(blurRadius, cornerRadiusDp, isCapsule, refractionStrengthDp) {
+    val effectiveBlur = blurRadius * visualConfig.blurMultiplier
+    val effectiveRefraction = refractionStrengthDp * visualConfig.refractionMultiplier
+    val opticalStyle = remember(effectiveBlur, cornerRadiusDp, isCapsule, effectiveRefraction) {
         LucentOpticalStyle(
-            blurRadius = blurRadius,
+            blurRadius = effectiveBlur,
             cornerRadius = cornerRadiusDp,
             isCapsule = isCapsule,
-            refractionStrengthDp = refractionStrengthDp,
+            refractionStrengthDp = effectiveRefraction,
         )
     }
 
@@ -174,16 +210,17 @@ fun LucentSurface(
             .drawBehind {
                 val minDim = size.minDimension.coerceAtLeast(1f)
                 val center = Offset(size.width * 0.5f, size.height * 0.5f)
-                val frostAlpha = palette.innerFrostLuminance.alpha + animatedGlow * palette.activeGlowColor.alpha
+                val frostAlpha = (palette.innerFrostLuminance.alpha * visualConfig.luminanceBoost) +
+                    animatedGlow * palette.activeGlowColor.alpha
                 if (frostAlpha > 0.005f) {
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = (frostAlpha * 0.85f).coerceIn(0f, 0.55f)),
-                                Color.White.copy(alpha = (frostAlpha * 0.35f).coerceIn(0f, 0.28f)),
+                                Color.White.copy(alpha = (frostAlpha * 0.90f).coerceIn(0f, 0.62f)),
+                                Color.White.copy(alpha = (frostAlpha * 0.38f).coerceIn(0f, 0.30f)),
                             ),
                             center = center,
-                            radius = size.maxDimension.coerceAtLeast(minDim) * 0.72f,
+                            radius = size.maxDimension.coerceAtLeast(minDim) * 0.74f,
                         ),
                     )
                 }
@@ -208,6 +245,7 @@ fun LucentPressTarget(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val palette = LocalLucentPalette.current
+    val visualConfig = LocalLucentVisualConfig.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
@@ -219,17 +257,21 @@ fun LucentPressTarget(
     }
 
     val pillScale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) 0.93f else 1f,
-        animationSpec = LucentMotion.bubblySpring(),
+        targetValue = if (isPressed && enabled) {
+            if (visualConfig.motionStyle == FluidMotionStyle.REDUCED) 0.98f else 0.92f
+        } else {
+            1f
+        },
+        animationSpec = LucentMotion.bubblySpring(visualConfig.motionStyle),
         label = "lucentTargetScale",
     )
     val pillGlowAlpha by animateFloatAsState(
         targetValue = if (isPressed && enabled) {
-            if (palette.isDark) 0.16f else 0.30f
+            if (palette.isDark) 0.20f else 0.34f
         } else {
             0f
         },
-        animationSpec = LucentMotion.bubblySpring(),
+        animationSpec = LucentMotion.bubblySpring(visualConfig.motionStyle),
         label = "lucentTargetGlow",
     )
 

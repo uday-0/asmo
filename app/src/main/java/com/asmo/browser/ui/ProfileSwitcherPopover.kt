@@ -31,17 +31,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.asmo.browser.engine.BrowserProfile
 import com.asmo.browser.ui.components.AsmoIcons
-import com.asmo.browser.ui.components.GeometricProfileIcon
+import com.asmo.browser.ui.components.ProfileBadgeIcon
 import com.asmo.browser.ui.theme.GeistFontFamily
 import com.asmo.browser.ui.theme.LocalLucentPalette
+import com.asmo.browser.ui.theme.LocalLucentVisualConfig
 import com.asmo.browser.ui.theme.LucentDialogSurface
 import com.asmo.browser.ui.theme.LucentMotion
+import com.asmo.browser.ui.theme.rememberLucentHapticTrigger
 
 @Composable
 fun ProfileSwitcherPopover(
@@ -55,11 +59,13 @@ fun ProfileSwitcherPopover(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLucentPalette.current
+    val visualConfig = LocalLucentVisualConfig.current
+    val haptics = rememberLucentHapticTrigger()
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(LucentMotion.snappySpring()),
-        exit = fadeOut(LucentMotion.snappySpring()),
+        enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)),
+        exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)),
         modifier = modifier.fillMaxSize(),
     ) {
         Box(
@@ -75,15 +81,15 @@ fun ProfileSwitcherPopover(
         ) {
             AnimatedVisibility(
                 visible = visible,
-                enter = fadeIn(LucentMotion.snappySpring()) +
+                enter = fadeIn(LucentMotion.snappySpring(visualConfig.motionStyle)) +
                     scaleIn(
-                        animationSpec = LucentMotion.snappySpring(),
-                        initialScale = 0.86f,
+                        animationSpec = LucentMotion.bubblySpring(visualConfig.motionStyle),
+                        initialScale = 0.84f,
                         transformOrigin = TransformOrigin(0.5f, 0f),
                     ),
-                exit = fadeOut(LucentMotion.snappySpring()) +
+                exit = fadeOut(LucentMotion.snappySpring(visualConfig.motionStyle)) +
                     scaleOut(
-                        animationSpec = LucentMotion.snappySpring(),
+                        animationSpec = LucentMotion.snappySpring(visualConfig.motionStyle),
                         targetScale = 0.90f,
                         transformOrigin = TransformOrigin(0.5f, 0f),
                     ),
@@ -99,7 +105,7 @@ fun ProfileSwitcherPopover(
                         ),
                 ) {
                     LucentDialogSurface(
-                        modifier = Modifier.widthIn(min = 248.dp, max = 300.dp),
+                        modifier = Modifier.widthIn(min = 258.dp, max = 312.dp),
                     ) {
                         Column(
                             modifier = Modifier
@@ -116,7 +122,7 @@ fun ProfileSwitcherPopover(
                                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
                             )
 
-                            profiles.forEach { profile ->
+                            profiles.forEachIndexed { index, profile ->
                                 val isSelected = profile.id == activeProfileId
                                 val tint = Color(profile.accentTint)
                                 val count = profileTabCounts[profile.id] ?: 0
@@ -125,49 +131,47 @@ fun ProfileSwitcherPopover(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
+                                            haptics(HapticFeedbackType.TextHandleMove)
                                             onSelectProfile(profile.id)
                                             onDismiss()
                                         }
-                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        .padding(horizontal = 16.dp, vertical = 11.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Box(
-                                        modifier = Modifier.width(20.dp),
+                                        modifier = Modifier.width(22.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        if (isSelected) {
+                                        androidx.compose.animation.AnimatedVisibility(
+                                            visible = isSelected,
+                                            enter = fadeIn() + scaleIn(initialScale = 0.6f),
+                                            exit = fadeOut(),
+                                        ) {
                                             Icon(
                                                 imageVector = AsmoIcons.Check,
                                                 contentDescription = "Active profile",
-                                                tint = palette.accent,
-                                                modifier = Modifier.size(15.dp),
+                                                tint = tint,
+                                                modifier = Modifier.size(16.dp),
                                             )
                                         }
                                     }
 
                                     Spacer(modifier = Modifier.width(6.dp))
 
-                                    Box(
-                                        modifier = Modifier
-                                            .size(26.dp)
-                                            .clip(CircleShape)
-                                            .background(tint.copy(alpha = 0.16f)),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        GeometricProfileIcon(
-                                            iconKey = profile.iconKey,
-                                            tint = tint,
-                                            modifier = Modifier.size(13.dp),
-                                        )
-                                    }
+                                    ProfileBadgeIcon(
+                                        iconKey = profile.iconKey,
+                                        accentTint = profile.accentTint,
+                                        badgeSize = 30.dp,
+                                        iconSize = 16.dp,
+                                    )
 
-                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Spacer(modifier = Modifier.width(11.dp))
 
                                     Text(
                                         text = profile.name,
                                         fontFamily = GeistFontFamily,
                                         color = palette.primaryText,
-                                        fontSize = 15.sp,
+                                        fontSize = 15.5.sp,
                                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -176,12 +180,36 @@ fun ProfileSwitcherPopover(
 
                                     Spacer(modifier = Modifier.width(8.dp))
 
-                                    Text(
-                                        text = count.toString(),
-                                        fontFamily = GeistFontFamily,
-                                        color = palette.secondaryText,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isSelected) tint.copy(alpha = 0.16f)
+                                                else palette.subtleControlFill,
+                                            )
+                                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = count.toString(),
+                                            style = TextStyle(
+                                                fontFamily = GeistFontFamily,
+                                                fontFeatureSettings = "tnum",
+                                                color = if (isSelected) tint else palette.secondaryText,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
+                                        )
+                                    }
+                                }
+
+                                if (index < profiles.lastIndex) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 60.dp, end = 16.dp)
+                                            .height(0.65.dp)
+                                            .background(palette.hairlineDivider),
                                     )
                                 }
                             }
@@ -189,7 +217,7 @@ fun ProfileSwitcherPopover(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 4.dp)
+                                    .padding(vertical = 6.dp)
                                     .height(0.75.dp)
                                     .background(palette.hairlineDivider),
                             )
@@ -198,6 +226,7 @@ fun ProfileSwitcherPopover(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
+                                        haptics(HapticFeedbackType.TextHandleMove)
                                         onDismiss()
                                         onCreateProfileClick()
                                     }
@@ -209,7 +238,7 @@ fun ProfileSwitcherPopover(
                                     imageVector = AsmoIcons.Plus,
                                     contentDescription = null,
                                     tint = palette.accent,
-                                    modifier = Modifier.size(17.dp),
+                                    modifier = Modifier.size(18.dp),
                                 )
                                 Text(
                                     text = "New Profile",
