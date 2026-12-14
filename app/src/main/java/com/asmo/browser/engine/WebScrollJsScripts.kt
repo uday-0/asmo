@@ -20,26 +20,34 @@ object WebScrollJsScripts {
           var state = {
             anchorY: initialY,
             y: Math.round(initialY),
-            dir: 'none',
+            dir: initialY <= 8 ? 'top' : 'none',
             seq: 0,
-            atTop: initialY <= 1,
+            wasAboveTop: initialY > 8,
+            atTop: initialY <= 2,
+            reachedTopSeq: 0,
             rafPending: false,
             lastEventMs: 0
           };
           window.__asmoScrollState = state;
 
-          var DEADZONE_PX = 24;
+          var DEADZONE_PX = 12;
 
           function evaluateDirection() {
             state.rafPending = false;
             var currentY = getWindowScrollTop();
             state.y = Math.round(currentY);
-            state.atTop = currentY <= 1;
+            state.atTop = currentY <= 2;
+            if (currentY > 8) {
+              state.wasAboveTop = true;
+            }
             if (currentY <= 8) {
               state.anchorY = currentY;
-              if (state.dir !== 'up') {
-                state.dir = 'up';
-                state.seq += 1;
+              if (state.wasAboveTop) {
+                state.wasAboveTop = false;
+                state.reachedTopSeq += 1;
+              }
+              if (state.dir !== 'top') {
+                state.dir = 'top';
               }
               return;
             }
@@ -54,14 +62,13 @@ object WebScrollJsScripts {
               state.anchorY = currentY;
               if (state.dir !== 'up') {
                 state.dir = 'up';
-                state.seq += 1;
               }
             }
           }
 
           window.addEventListener('scroll', function() {
             var now = Date.now();
-            if (now - state.lastEventMs < 120 && getWindowScrollTop() > 1) {
+            if (now - state.lastEventMs < 120 && getWindowScrollTop() > 8) {
               return;
             }
             state.lastEventMs = now;
@@ -76,7 +83,11 @@ object WebScrollJsScripts {
         })();
     """.trimIndent()
 
-    // Compact IPC check (never embeds full listener script during scroll ticks)
+    // Compact transition-only IPC check: dir:downSeq:pullAtTop:reachedTopSeq:y
     const val READ_SCROLL_STATE_CALL =
-        "(function(){var s=window.__asmoScrollState;return s?(s.dir+':'+s.seq+':'+(s.atTop?1:0)+':'+(s.y||0)):'';})()"
+        "(function(){var s=window.__asmoScrollState;return s?(s.dir+':'+s.seq+':'+(s.atTop?1:0)+':'+s.reachedTopSeq+':'+(s.y||0)):'';})()"
+
+    // Allow a subsequent downward scroll to emit a collapse transition after manually expanding pill mid-page
+    const val RESET_SCROLL_DOWN_SIGNAL_CALL =
+        "if(window.__asmoScrollState&&window.__asmoScrollState.dir==='down'){window.__asmoScrollState.dir='none';}"
 }

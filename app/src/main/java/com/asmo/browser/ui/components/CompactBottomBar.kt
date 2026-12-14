@@ -113,6 +113,7 @@ import com.asmo.browser.engine.AutocompleteRanker
 import com.asmo.browser.engine.AutocompleteSource
 import com.asmo.browser.engine.AutocompleteSuggestion
 import com.asmo.browser.engine.BookmarkEntry
+import com.asmo.browser.engine.BottomBarState
 import com.asmo.browser.engine.BrowserTab
 import com.asmo.browser.engine.FluidMotionStyle
 import com.asmo.browser.engine.SearchEngine
@@ -134,11 +135,7 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.roundToInt
 
-enum class BottomBarMode {
-    EXPANDED_BAR,
-    COLLAPSED_PILL,
-    EDITING_URL,
-}
+typealias BottomBarMode = BottomBarState
 
 @Stable
 class BottomGestureBridge {
@@ -182,6 +179,9 @@ fun CompactBottomBar(
 ) {
     val visualConfig = LocalLucentVisualConfig.current
     val hwBlurActive = LocalLucentHardwareBlurEnabled.current
+    val useFloatingBlurWindow = hwBlurActive &&
+        visualConfig.floatingBarLiveBlur &&
+        !visualConfig.rawEngineMode
     val isEditing = mode == BottomBarMode.EDITING_URL
     val bottomMarginDp by animateDpAsState(
         targetValue = if (mode == BottomBarMode.COLLAPSED_PILL) 5.dp else 16.dp,
@@ -189,11 +189,11 @@ fun CompactBottomBar(
         label = "bottomBarMarginDp",
     )
 
-    // Floating capsule hosts inside SurfaceFlinger blur window when cross-window blur is enabled
+    // Floating capsule hosts inside SurfaceFlinger blur window only when Floating Bar Live Blur is enabled
     val showCapsule = visible && !isEditing
     UnifiedMergedBottomCapsule(
         visible = showCapsule,
-        useFloatingBlurWindow = hwBlurActive,
+        useFloatingBlurWindow = useFloatingBlurWindow,
         bottomMarginDp = bottomMarginDp,
         tabs = tabs,
         activeTab = activeTab,

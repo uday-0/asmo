@@ -77,6 +77,7 @@ class BrowserTabManager(
     private val allowedHttpHosts = mutableSetOf<String>()
     private var footerLiftCssPx: Int = 82
     private var footerScrollPadCssPx: Int = 92
+    private var peakDisplayRefreshRateHz: Float = 0f
 
     init {
         val loadedProfiles = profileStore.loadProfiles()
@@ -478,6 +479,16 @@ class BrowserTabManager(
         _workspaceState.update { it.copy(preferences = it.preferences.copy(hapticsEnabled = enabled)) }
     }
 
+    fun setFloatingBarLiveBlur(enabled: Boolean) {
+        if (_workspaceState.value.preferences.floatingBarLiveBlur == enabled) return
+        preferencesStore.saveFloatingBarLiveBlur(enabled)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(floatingBarLiveBlur = enabled)) }
+    }
+
+    fun resetActiveBarCollapseTrigger() {
+        activeController()?.resetBarCollapseTrigger()
+    }
+
     // Secret Mode Lock & Privacy Hygiene
     fun setLockSecretMode(enabled: Boolean) {
         preferencesStore.saveLockSecretMode(enabled)
@@ -670,6 +681,33 @@ class BrowserTabManager(
         preferencesStore.saveLightweightAdBlockMode(enabled)
         _workspaceState.update { it.copy(preferences = it.preferences.copy(lightweightAdBlockMode = enabled)) }
         broadcastRuntimePolicy(reapplyShield = true)
+    }
+
+    fun setSkiaRendererMode(mode: SkiaRendererMode) {
+        if (_workspaceState.value.preferences.skiaRendererMode == mode) return
+        preferencesStore.saveSkiaRendererMode(mode)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(skiaRendererMode = mode)) }
+    }
+
+    fun setHighRefreshRateEnabled(enabled: Boolean) {
+        if (_workspaceState.value.preferences.highRefreshRateEnabled == enabled) return
+        preferencesStore.saveHighRefreshRateEnabled(enabled)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(highRefreshRateEnabled = enabled)) }
+        broadcastRuntimePolicy(reapplyShield = false)
+    }
+
+    fun setRawEngineMode(enabled: Boolean) {
+        if (_workspaceState.value.preferences.rawEngineMode == enabled) return
+        preferencesStore.saveRawEngineMode(enabled)
+        _workspaceState.update { it.copy(preferences = it.preferences.copy(rawEngineMode = enabled)) }
+        broadcastRuntimePolicy(reapplyShield = !enabled)
+    }
+
+    fun setPeakDisplayRefreshRateHz(peakHz: Float) {
+        val safePeak = peakHz.coerceAtLeast(0f)
+        if (peakDisplayRefreshRateHz == safePeak) return
+        peakDisplayRefreshRateHz = safePeak
+        broadcastRuntimePolicy(reapplyShield = false)
     }
 
     fun videoTogglePlay() = activeController()?.videoTogglePlay() ?: Unit
@@ -1250,6 +1288,9 @@ class BrowserTabManager(
             videoAssistantEnabled = prefs.videoAssistantEnabled,
             batterySaverMode = prefs.batterySaverMode,
             lightweightAdBlockMode = prefs.lightweightAdBlockMode,
+            highRefreshRateEnabled = prefs.highRefreshRateEnabled,
+            rawEngineMode = prefs.rawEngineMode,
+            peakRefreshRateHz = peakDisplayRefreshRateHz,
         )
     }
 
@@ -1467,6 +1508,8 @@ class BrowserTabManager(
                 savedScrollY = browserState.scrollY,
                 scrollDirection = browserState.scrollDirection,
                 scrollEventSeq = browserState.scrollEventSeq,
+                barSignal = browserState.barSignal,
+                barSignalSeq = browserState.barSignalSeq,
                 blockedAdsCount = browserState.blockedAdsCount,
                 loadError = browserState.loadError,
             )

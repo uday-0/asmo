@@ -6,8 +6,10 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.util.Rational
+import android.view.Display
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.setContent
@@ -24,7 +26,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.fragment.app.FragmentActivity
 import com.asmo.browser.engine.AppThemeMode
 import com.asmo.browser.engine.BootCrashBreaker
+import com.asmo.browser.engine.DisplayModeSpec
 import com.asmo.browser.engine.FluidMotionStyle
+import com.asmo.browser.engine.RefreshRatePolicy
 import com.asmo.browser.engine.SecretModeAuthManager
 import com.asmo.browser.ui.BrowserScreen
 import com.asmo.browser.ui.theme.AsmoTheme
@@ -35,6 +39,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 class MainActivity : FragmentActivity() {
     private val viewModel: MainViewModel by viewModels()
     private val isInPipModeFlow = MutableStateFlow(false)
+    private var lastEffectiveHighRefresh: Boolean = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -99,11 +104,23 @@ class MainActivity : FragmentActivity() {
             } else {
                 workspaceState.preferences.fluidMotionStyle
             }
+            val effectiveHighRefresh = RefreshRatePolicy.effectiveHighRefreshEnabled(
+                highRefreshPref = workspaceState.preferences.highRefreshRateEnabled,
+                batterySaverMode = workspaceState.preferences.batterySaverMode,
+            )
+            LaunchedEffect(effectiveHighRefresh) {
+                lastEffectiveHighRefresh = effectiveHighRefresh
+                applyDisplayRefreshRate(effectiveHighRefresh)
+            }
             val visualConfig = LucentVisualConfig(
                 glassIntensity = workspaceState.preferences.lucentGlassIntensity,
                 motionStyle = effectiveMotionStyle,
                 hapticsEnabled = workspaceState.preferences.hapticsEnabled,
                 batterySaverMode = workspaceState.preferences.batterySaverMode,
+                floatingBarLiveBlur = workspaceState.preferences.floatingBarLiveBlur &&
+                    !workspaceState.preferences.rawEngineMode &&
+                    !workspaceState.preferences.batterySaverMode,
+                rawEngineMode = workspaceState.preferences.rawEngineMode,
             )
 
             fun requestUnlockSecret() {
@@ -223,10 +240,16 @@ class MainActivity : FragmentActivity() {
                     onSelectGlassIntensity = viewModel.tabManager::setLucentGlassIntensity,
                     onSelectMotionStyle = viewModel.tabManager::setFluidMotionStyle,
                     onToggleHaptics = viewModel.tabManager::setHapticsEnabled,
+                    onToggleFloatingBarLiveBlur = viewModel.tabManager::setFloatingBarLiveBlur,
                     onToggleVideoAssistant = viewModel.tabManager::setVideoAssistantEnabled,
                     onToggleBatterySaverMode = viewModel.tabManager::setBatterySaverMode,
                     onSelectTabHibernationPolicy = viewModel.tabManager::setTabHibernationPolicy,
                     onToggleLightweightAdBlockMode = viewModel.tabManager::setLightweightAdBlockMode,
+                    onSelectSkiaRendererMode = viewModel.tabManager::setSkiaRendererMode,
+                    onToggleHighRefreshRate = viewModel.tabManager::setHighRefreshRateEnabled,
+                    onToggleRawEngineMode = viewModel.tabManager::setRawEngineMode,
+                    onRestartForSkiaChange = ::restartAppForSkiaMode,
+                    onResetBarCollapseTrigger = viewModel.tabManager::resetActiveBarCollapseTrigger,
                     onSelectSmartAntiTracking = viewModel.tabManager::setSmartAntiTrackingMode,
                     onToggleHttpsFirst = viewModel.tabManager::setHttpsFirstMode,
                     onToggleGpcAndDnt = viewModel.tabManager::setGpcAndDntEnabled,
@@ -284,8 +307,59 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        applyDisplayRefreshRate(lastEffectiveHighRefresh)
         viewModel.appUpdater.onAppResumed()
         viewModel.tabManager.onAppForegrounded()
+    }
+
+    private fun applyDisplayRefreshRate(enabled: Boolean) {
+        val currentDisplay: Display? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay
+        }
+        val activeMode = currentDisplay?.mode
+        val specs = currentDisplay?.supportedModes?.map { mode ->
+            DisplayModeSpec(
+                modeId = mode.modeId,
+                physicalWidth = mode.physicalWidth,
+                physicalHeight = mode.physicalHeight,
+                refreshRate = mode.refreshRate,
+            )
+        }.orEmpty()
+        val bestMode = RefreshRatePolicy.selectBestDisplayMode(
+            modes = specs,
+            currentWidth = activeMode?.physicalWidth ?: 0,
+            currentHeight = activeMode?.physicalHeight ?: 0,
+        )
+        viewModel.tabManager.setPeakDisplayRefreshRateHz(bestMode?.refreshRate ?: 0f)
+
+        val params = window.attributes
+        val nextModeId = if (enabled && bestMode != null) bestMode.modeId else 0
+        val nextRate = if (enabled && bestMode != null) bestMode.refreshRate else 0f
+        if (params.preferredDisplayModeId != nextModeId || params.preferredRefreshRate != nextRate) {
+            params.preferredDisplayModeId = nextModeId
+            params.preferredRefreshRate = nextRate
+            window.attributes = params
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            runCatching {
+                window.isFrameRatePowerSavingsBalanced = !enabled
+            }
+        }
+    }
+
+    private fun restartAppForSkiaMode() {
+        BootCrashBreaker.markStartupHealthy(this)
+        val launchComponent = packageManager.getLaunchIntentForPackage(packageName)?.component
+        if (launchComponent != null) {
+            val restartIntent = Intent.makeRestartActivityTask(launchComponent)
+            startActivity(restartIntent)
+        }
+        finishAffinity()
+        Runtime.getRuntime().exit(0)
     }
 
     override fun onStop() {

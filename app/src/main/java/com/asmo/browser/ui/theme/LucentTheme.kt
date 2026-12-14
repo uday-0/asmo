@@ -50,6 +50,8 @@ data class LucentVisualConfig(
     val motionStyle: FluidMotionStyle = FluidMotionStyle.BUBBLY,
     val hapticsEnabled: Boolean = true,
     val batterySaverMode: Boolean = false,
+    val floatingBarLiveBlur: Boolean = false,
+    val rawEngineMode: Boolean = false,
 ) {
     val fillAlphaMultiplier: Float
         get() = when (glassIntensity) {
@@ -314,11 +316,15 @@ fun AsmoTheme(
     val palette = if (darkTheme) DarkLucentPalette else LightLucentPalette
     val colorScheme = if (darkTheme) DarkMaterialColors else LightMaterialColors
     val crossWindowBlurEnabled = rememberCrossWindowBlurEnabled()
-    val blurRadiusPx = LucentWindowBlurDefaults.resolveBlurRadiusPx(
-        intensity = visualConfig.glassIntensity,
-        crossWindowBlurEnabled = crossWindowBlurEnabled,
-        batterySaverMode = visualConfig.batterySaverMode,
-    )
+    val blurRadiusPx = if (visualConfig.rawEngineMode) {
+        0
+    } else {
+        LucentWindowBlurDefaults.resolveBlurRadiusPx(
+            intensity = visualConfig.glassIntensity,
+            crossWindowBlurEnabled = crossWindowBlurEnabled,
+            batterySaverMode = visualConfig.batterySaverMode,
+        )
+    }
     val hardwareBlurActive = blurRadiusPx > 0
 
     CompositionLocalProvider(

@@ -3,6 +3,7 @@ package com.asmo.browser.engine
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Rect
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -12,6 +13,8 @@ import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.Surface
+import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -34,9 +37,7 @@ class AsmoWebView : WPEView {
     private val inputMethodManager: InputMethodManager?
         get() = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
 
-    var onScrollDirectionChanged: ((WebScrollDirection) -> Unit)? = null
-    var onPageAtTopChanged: ((Boolean) -> Unit)? = null
-    var onScrollYChanged: ((Int) -> Unit)? = null
+    var onBarSignal: ((WebBarSignal) -> Unit)? = null
     var onScrollIdle: (() -> Unit)? = null
     var onLongPressWindowReached: (() -> Unit)? = null
 
@@ -53,9 +54,14 @@ class AsmoWebView : WPEView {
     private var lastEditTimestampMs: Long = 0L
     private var isPollingActive: Boolean = false
     private var lastScrollSeq: Int = 0
+    private var lastReachedTopSeq: Int = 0
     private var isScrollTrackingActive: Boolean = false
     private var scrollStopAtMs: Long = 0L
     private var isDestroyedView: Boolean = false
+    private var highRefreshRateEnabled: Boolean = true
+    private var targetPeakRefreshRateHz: Float = 0f
+    private var rawEngineModeEnabled: Boolean = false
+    private var hookedSurfaceHolder: SurfaceHolder? = null
 
     private var downX: Float = 0f
     private var downY: Float = 0f
@@ -79,6 +85,71 @@ class AsmoWebView : WPEView {
     init {
         clipChildren = true
         clipToPadding = true
+    }
+
+    private val surfaceRateCallback = object : SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: SurfaceHolder) {
+            applyFrameRateToSurface(holder.surface)
+        }
+
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+            applyFrameRateToSurface(holder.surface)
+        }
+
+        override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
+    }
+
+    fun updateEngineRuntimeFlags(
+        highRefreshEnabled: Boolean,
+        rawModeEnabled: Boolean,
+        peakRefreshRateHz: Float,
+    ) {
+        val rawChanged = rawEngineModeEnabled != rawModeEnabled
+        highRefreshRateEnabled = highRefreshEnabled
+        targetPeakRefreshRateHz = peakRefreshRateHz
+        rawEngineModeEnabled = rawModeEnabled
+        if (rawModeEnabled && rawChanged) {
+            cancelDelayedRefreshes()
+            stopFocusPolling()
+            stopScrollTracking()
+            activeInputState = WebInputState()
+            activeInputConnection?.resetComposing()
+            if (isAttachedToWindow) {
+                inputMethodManager?.restartInput(this)
+            }
+        } else if (!rawModeEnabled && rawChanged && isAttachedToWindow) {
+            onPageFinished()
+        }
+        applySurfaceFrameRate()
+    }
+
+    fun applySurfaceFrameRate() {
+        if (isDestroyedView) return
+        val surfaceView = findPageSurfaceView() ?: return
+        val holder = surfaceView.holder ?: return
+        if (hookedSurfaceHolder !== holder) {
+            runCatching { hookedSurfaceHolder?.removeCallback(surfaceRateCallback) }
+            hookedSurfaceHolder = holder
+            runCatching { holder.addCallback(surfaceRateCallback) }
+        }
+        applyFrameRateToSurface(holder.surface)
+    }
+
+    private fun applyFrameRateToSurface(surface: Surface?) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || isDestroyedView) return
+        val target = surface ?: return
+        if (!target.isValid) return
+        val desiredRate = RefreshRatePolicy.targetSurfaceFrameRate(
+            effectiveHighRefresh = highRefreshRateEnabled,
+            peakRefreshRateHz = targetPeakRefreshRateHz,
+        )
+        runCatching {
+            target.setFrameRate(
+                desiredRate,
+                Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS,
+            )
+        }
     }
 
     private val scaleDetector = ScaleGestureDetector(
@@ -192,9 +263,20 @@ class AsmoWebView : WPEView {
         applyVisualTransform()
     }
 
-    override fun onCheckIsTextEditor(): Boolean = true
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        applySurfaceFrameRate()
+    }
 
-    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
+    override fun onCheckIsTextEditor(): Boolean {
+        return if (rawEngineModeEnabled) super.onCheckIsTextEditor() else true
+    }
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        if (rawEngineModeEnabled) {
+            activeInputConnection = null
+            return super.onCreateInputConnection(outAttrs)
+        }
         configureEditorInfo(outAttrs, activeInputState)
         val connection = AsmoInputConnection(this)
         activeInputConnection = connection
@@ -204,6 +286,12 @@ class AsmoWebView : WPEView {
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (isDestroyedView) return false
+        if (rawEngineModeEnabled) {
+            if (!isFocused && ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                requestFocus()
+            }
+            return super.dispatchTouchEvent(ev)
+        }
         if (ev.pointerCount >= 2 || isPinching || hadMultiTouch || ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
             scaleDetector.onTouchEvent(ev)
         }
@@ -326,6 +414,8 @@ class AsmoWebView : WPEView {
     }
 
     override fun onDetachedFromWindow() {
+        runCatching { hookedSurfaceHolder?.removeCallback(surfaceRateCallback) }
+        hookedSurfaceHolder = null
         zoomAnimator?.cancel()
         cancelDelayedRefreshes()
         stopFocusPolling()
@@ -337,15 +427,15 @@ class AsmoWebView : WPEView {
     override fun destroy() {
         if (isDestroyedView) return
         isDestroyedView = true
+        runCatching { hookedSurfaceHolder?.removeCallback(surfaceRateCallback) }
+        hookedSurfaceHolder = null
         zoomAnimator?.cancel()
         cancelDelayedRefreshes()
         stopFocusPolling()
         stopScrollTracking()
         activeInputConnection = null
         cachedSurfaceView = null
-        onScrollDirectionChanged = null
-        onPageAtTopChanged = null
-        onScrollYChanged = null
+        onBarSignal = null
         onScrollIdle = null
         onLongPressWindowReached = null
         mainHandler.removeCallbacks(delayedScrollIdle)
@@ -354,7 +444,7 @@ class AsmoWebView : WPEView {
     }
 
     fun safeEvaluateJavascript(script: String, callback: ((String?) -> Unit)? = null) {
-        if (isDestroyedView) return
+        if (isDestroyedView || rawEngineModeEnabled) return
         runCatching {
             if (callback == null) {
                 evaluateJavascript(script, null)
@@ -369,16 +459,16 @@ class AsmoWebView : WPEView {
     }
 
     fun onPageFinished() {
-        if (isDestroyedView) return
+        if (isDestroyedView || rawEngineModeEnabled) return
         lastScrollSeq = 0
-        if (!isPageAtTop) {
-            isPageAtTop = true
-            onPageAtTopChanged?.invoke(true)
-        }
+        lastReachedTopSeq = 0
+        isPageAtTop = true
+        lastScrollY = 0
         safeEvaluateJavascript(
             WebImeJsScripts.INSTALL_BRIDGE_JS + "\n" + WebScrollJsScripts.INSTALL_SCROLL_LISTENER_JS,
         )
         refreshDomInputState(showKeyboardIfEditable = false)
+        applySurfaceFrameRate()
     }
 
     internal fun isDomEditableActive(): Boolean = activeInputState.editable
@@ -484,6 +574,9 @@ class AsmoWebView : WPEView {
             } else if (showKeyboardIfEditable) {
                 hideSoftKeyboard()
             }
+            if (showKeyboardIfEditable && !rawEngineModeEnabled) {
+                onBarSignal?.invoke(WebBarSignal.COLLAPSE_CONTENT_TAP)
+            }
         }
     }
 
@@ -555,14 +648,14 @@ class AsmoWebView : WPEView {
     }
 
     private fun scheduleIdleSnapshot() {
-        if (isDestroyedView || !isAttachedToWindow) return
+        if (isDestroyedView || !isAttachedToWindow || rawEngineModeEnabled) return
         mainHandler.removeCallbacks(delayedScrollIdle)
         mainHandler.postDelayed(delayedScrollIdle, SCROLL_IDLE_SNAPSHOT_DELAY_MS)
     }
 
     private fun scheduleScrollTracking(durationMs: Long) {
-        if (isDestroyedView || !isAttachedToWindow) return
-        if (onScrollDirectionChanged == null && onScrollIdle == null) return
+        if (isDestroyedView || !isAttachedToWindow || rawEngineModeEnabled) return
+        if (onBarSignal == null && onScrollIdle == null) return
         mainHandler.removeCallbacks(delayedScrollIdle)
         val newDeadline = SystemClock.uptimeMillis() + durationMs
         if (newDeadline > scrollStopAtMs) {
@@ -670,36 +763,31 @@ class AsmoWebView : WPEView {
     }
 
     private fun pollScrollDirection() {
-        if (isDestroyedView || !isAttachedToWindow) return
+        if (isDestroyedView || !isAttachedToWindow || rawEngineModeEnabled) return
         safeEvaluateJavascript(WebScrollJsScripts.READ_SCROLL_STATE_CALL) { raw ->
             val cleaned = raw?.trim()?.trim('"') ?: return@safeEvaluateJavascript
             val parts = cleaned.split(':')
-            if (parts.size < 2) return@safeEvaluateJavascript
+            if (parts.size < 4) return@safeEvaluateJavascript
+            val dir = parts[0]
             val seq = parts[1].toIntOrNull() ?: return@safeEvaluateJavascript
-            val atTop = parts.getOrNull(2) == "1"
-            val scrollY = parts.getOrNull(3)?.toIntOrNull()?.coerceAtLeast(0) ?: lastScrollY
-            if (scrollY != lastScrollY) {
-                lastScrollY = scrollY
-                runOnMainThread {
-                    onScrollYChanged?.invoke(scrollY)
-                }
-            }
-            if (atTop != isPageAtTop) {
-                isPageAtTop = atTop
-                runOnMainThread {
-                    onPageAtTopChanged?.invoke(atTop)
-                }
-            }
-            if (seq <= lastScrollSeq) return@safeEvaluateJavascript
+            val atTop = parts[2] == "1"
+            val reachedTopSeq = parts[3].toIntOrNull() ?: lastReachedTopSeq
+            val scrollY = parts.getOrNull(4)?.toIntOrNull()?.coerceAtLeast(0) ?: lastScrollY
 
-            val direction = when (parts[0]) {
-                "down" -> WebScrollDirection.DOWN
-                "up" -> WebScrollDirection.UP
-                else -> return@safeEvaluateJavascript
+            isPageAtTop = atTop
+            lastScrollY = scrollY
+
+            if (reachedTopSeq > lastReachedTopSeq) {
+                lastReachedTopSeq = reachedTopSeq
+                runOnMainThread {
+                    onBarSignal?.invoke(WebBarSignal.EXPAND_REACHED_TOP)
+                }
             }
-            lastScrollSeq = seq
-            runOnMainThread {
-                onScrollDirectionChanged?.invoke(direction)
+            if (seq > lastScrollSeq && dir == "down") {
+                lastScrollSeq = seq
+                runOnMainThread {
+                    onBarSignal?.invoke(WebBarSignal.COLLAPSE_SCROLL_DOWN)
+                }
             }
         }
     }

@@ -1,17 +1,27 @@
 package com.asmo.browser
 
 import android.system.Os
+import com.asmo.browser.engine.BrowserPreferencesStore
+import com.asmo.browser.engine.SkiaRendererMode
+import com.asmo.browser.engine.SkiaRuntimeConfig
 import org.wpewebkit.WPEApplication
 
 class AsmoApplication : WPEApplication() {
     override fun onCreate() {
         // Must be set before WPE/GStreamer initializes in both the main and :WPEWebProcess* processes.
         Os.setenv("GST_PLUGIN_FEATURE_RANK", GST_PLUGIN_FEATURE_RANK_VALUE, true)
+        val configuredSkia = BrowserPreferencesStore.readSkiaRendererModeBlocking(this)
+        appliedSkiaRendererMode = configuredSkia
+        SkiaRuntimeConfig.applyToProcess(configuredSkia)
         super.onCreate()
     }
 
-    private companion object {
-        val GST_PLUGIN_FEATURE_RANK_VALUE = listOf(
+    companion object {
+        @Volatile
+        var appliedSkiaRendererMode: SkiaRendererMode = SkiaRendererMode.GPU_SINGLE_THREAD
+            private set
+
+        private val GST_PLUGIN_FEATURE_RANK_VALUE = listOf(
             // Boost bundled software audio decoders above Android MediaCodec (amcauddec-*).
             "opusdec:MAX",
             "avdec_opus:MAX",

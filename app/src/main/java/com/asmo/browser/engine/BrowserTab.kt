@@ -22,6 +22,8 @@ data class BrowserTab(
     val savedScrollY: Int = 0,
     val scrollDirection: WebScrollDirection = WebScrollDirection.NONE,
     val scrollEventSeq: Int = 0,
+    val barSignal: WebBarSignal = WebBarSignal.NONE,
+    val barSignalSeq: Int = 0,
     val blockedAdsCount: Int = 0,
     val loadError: PageLoadError? = null,
 )

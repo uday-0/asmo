@@ -61,6 +61,9 @@ data class WebPageRuntimePolicy(
     val videoAssistantEnabled: Boolean = true,
     val batterySaverMode: Boolean = false,
     val lightweightAdBlockMode: Boolean = false,
+    val highRefreshRateEnabled: Boolean = true,
+    val rawEngineMode: Boolean = false,
+    val peakRefreshRateHz: Float = 0f,
 )
 
 class BrowserController(
@@ -131,7 +134,7 @@ class BrowserController(
                 return
             }
             val scrollingNow = (view as? AsmoWebView)?.isActivelyScrolling == true
-            if (!scrollingNow) {
+            if (!scrollingNow && !runtimePolicy.rawEngineMode) {
                 pollPrivacyAndVideoTick(view)
             }
             val intervalMs = when {
@@ -159,33 +162,31 @@ class BrowserController(
         applyDesktopUserAgent(view, _state.value.isDesktopMode)
 
         (view as? AsmoWebView)?.let { asmoView ->
-            asmoView.onScrollDirectionChanged = { direction ->
-                if (!isDestroyed && wpeView === view && !_state.value.isHomeScreen) {
+            asmoView.updateEngineRuntimeFlags(
+                highRefreshEnabled = RefreshRatePolicy.effectiveHighRefreshEnabled(
+                    highRefreshPref = runtimePolicy.highRefreshRateEnabled,
+                    batterySaverMode = runtimePolicy.batterySaverMode,
+                ),
+                rawModeEnabled = runtimePolicy.rawEngineMode,
+                peakRefreshRateHz = runtimePolicy.peakRefreshRateHz,
+            )
+            asmoView.onBarSignal = { signal ->
+                if (!isDestroyed && wpeView === view && !_state.value.isHomeScreen && !runtimePolicy.rawEngineMode) {
                     _state.update { current ->
                         current.copy(
-                            scrollDirection = direction,
-                            scrollEventSeq = current.scrollEventSeq + 1,
+                            barSignal = signal,
+                            barSignalSeq = current.barSignalSeq + 1,
                         )
                     }
                 }
             }
-            asmoView.onPageAtTopChanged = { atTop ->
-                if (!isDestroyed && wpeView === view && !_state.value.isHomeScreen) {
-                    _state.update { current -> current.copy(isAtTop = atTop) }
-                }
-            }
-            asmoView.onScrollYChanged = { scrollY ->
-                if (!isDestroyed && wpeView === view && !_state.value.isHomeScreen) {
-                    _state.update { current -> current.copy(scrollY = scrollY) }
-                }
-            }
             asmoView.onLongPressWindowReached = {
-                if (!isDestroyed && wpeView === view && !_state.value.isHomeScreen) {
+                if (!isDestroyed && wpeView === view && !_state.value.isHomeScreen && !runtimePolicy.rawEngineMode) {
                     checkLongPressContextNow(view)
                 }
             }
             asmoView.onScrollIdle = {
-                if (!isDestroyed && wpeView === view && !_state.value.isHomeScreen) {
+                if (!isDestroyed && wpeView === view && !_state.value.isHomeScreen && !runtimePolicy.rawEngineMode) {
                     pollBlockedAdsCountIfDue(view)
                     onPageVisualReady?.invoke()
                 }
@@ -208,8 +209,6 @@ class BrowserController(
                             canGoBack = true,
                             canGoForward = if (hasEngineNavigationState) view.canGoForward() else false,
                             isAtTop = true,
-                            scrollDirection = WebScrollDirection.UP,
-                            scrollEventSeq = current.scrollEventSeq + 1,
                             blockedAdsCount = 0,
                             loadError = null,
                         )
@@ -218,19 +217,22 @@ class BrowserController(
 
                 override fun onPageFinished(view: WPEView, url: String) {
                     if (isDestroyed || wpeView !== view || _state.value.isHomeScreen) return
-                    (view as? AsmoWebView)?.onPageFinished()
                     val activeUrl = resolveActiveUrl(view, url) ?: _state.value.currentUrl
-                    applyShieldRules(view, activeUrl)
-                    applyVisualAndLayoutPolicies(view)
-                    val auxBootstrap = buildString {
-                        append(WebPageJsScripts.INSTALL_LONG_PRESS_LISTENER_JS)
-                        if (runtimePolicy.videoAssistantEnabled) {
-                            append('\n')
-                            append(VideoAssistantJsBridge.INSTALL_VIDEO_EVENTS_JS)
+                    (view as? AsmoWebView)?.applySurfaceFrameRate()
+                    if (!runtimePolicy.rawEngineMode) {
+                        (view as? AsmoWebView)?.onPageFinished()
+                        applyShieldRules(view, activeUrl)
+                        applyVisualAndLayoutPolicies(view)
+                        val auxBootstrap = buildString {
+                            append(WebPageJsScripts.INSTALL_LONG_PRESS_LISTENER_JS)
+                            if (runtimePolicy.videoAssistantEnabled) {
+                                append('\n')
+                                append(VideoAssistantJsBridge.INSTALL_VIDEO_EVENTS_JS)
+                            }
                         }
+                        safeEvalJs(view, auxBootstrap)
+                        schedulePrivacyAndVideoPolling()
                     }
-                    safeEvalJs(view, auxBootstrap)
-                    schedulePrivacyAndVideoPolling()
                     _state.update { current ->
                         current.copy(
                             currentUrl = activeUrl.ifBlank { current.currentUrl },
@@ -246,32 +248,49 @@ class BrowserController(
                     val scheduledGen = navGeneration
                     val restoreY = pendingRestoreScrollY
                     pendingRestoreScrollY = 0
-                    mainHandler.postDelayed(
-                        {
-                            if (!isDestroyed &&
-                                scheduledGen == navGeneration &&
-                                wpeView === view &&
-                                view.isAttachedToWindow &&
-                                !_state.value.isHomeScreen
-                            ) {
-                                if (restoreY > 0) {
-                                    safeEvalJs(view, "window.scrollTo(0, $restoreY);")
+                    if (!runtimePolicy.rawEngineMode) {
+                        mainHandler.postDelayed(
+                            {
+                                if (!isDestroyed &&
+                                    scheduledGen == navGeneration &&
+                                    wpeView === view &&
+                                    view.isAttachedToWindow &&
+                                    !_state.value.isHomeScreen &&
+                                    !runtimePolicy.rawEngineMode
+                                ) {
+                                    if (restoreY > 0) {
+                                        safeEvalJs(view, "window.scrollTo(0, $restoreY);")
+                                    }
+                                    if (runtimePolicy.viewportMode == BottomBarViewportMode.SMART_FLOATING) {
+                                        safeEvalJs(
+                                            view,
+                                            WebPageJsScripts.buildSmartFooterLiftCall(
+                                                barLiftCssPx = runtimePolicy.footerLiftCssPx,
+                                                scrollPaddingCssPx = runtimePolicy.footerScrollPadCssPx,
+                                            ),
+                                        )
+                                    }
+                                    pollBlockedAdsCountIfDue(view, force = true)
+                                    onPageVisualReady?.invoke()
                                 }
-                                if (runtimePolicy.viewportMode == BottomBarViewportMode.SMART_FLOATING) {
-                                    safeEvalJs(
-                                        view,
-                                        WebPageJsScripts.buildSmartFooterLiftCall(
-                                            barLiftCssPx = runtimePolicy.footerLiftCssPx,
-                                            scrollPaddingCssPx = runtimePolicy.footerScrollPadCssPx,
-                                        ),
-                                    )
+                            },
+                            360L,
+                        )
+                    } else {
+                        mainHandler.postDelayed(
+                            {
+                                if (!isDestroyed &&
+                                    scheduledGen == navGeneration &&
+                                    wpeView === view &&
+                                    view.isAttachedToWindow &&
+                                    !_state.value.isHomeScreen
+                                ) {
+                                    onPageVisualReady?.invoke()
                                 }
-                                pollBlockedAdsCountIfDue(view, force = true)
-                                onPageVisualReady?.invoke()
-                            }
-                        },
-                        360L,
-                    )
+                            },
+                            360L,
+                        )
+                    }
                 }
 
                 override fun onReceivedHttpError(
@@ -419,9 +438,7 @@ class BrowserController(
         _videoState.value = WebVideoState()
         onVideoStateChanged?.invoke(_videoState.value)
         (view as? AsmoWebView)?.let {
-            it.onScrollDirectionChanged = null
-            it.onPageAtTopChanged = null
-            it.onScrollYChanged = null
+            it.onBarSignal = null
             it.onLongPressWindowReached = null
             it.onScrollIdle = null
         }
@@ -454,19 +471,19 @@ class BrowserController(
     fun hibernateView() {
         if (isDestroyed) return
         val view = wpeView ?: return
-        pendingRestoreScrollY = _state.value.scrollY.coerceAtLeast(0)
+        pendingRestoreScrollY = ((view as? AsmoWebView)?.lastScrollY ?: _state.value.scrollY).coerceAtLeast(0)
         navGeneration++
         isPollScheduled = false
         mainHandler.removeCallbacksAndMessages(null)
         onCustomViewStateChanged?.invoke(null, null)
         runCatching {
-            view.evaluateJavascript(VideoAssistantJsBridge.PAUSE_ALL_MEDIA_JS, null)
+            if (!runtimePolicy.rawEngineMode) {
+                view.evaluateJavascript(VideoAssistantJsBridge.PAUSE_ALL_MEDIA_JS, null)
+            }
             view.stopLoading()
         }
         (view as? AsmoWebView)?.let {
-            it.onScrollDirectionChanged = null
-            it.onPageAtTopChanged = null
-            it.onScrollYChanged = null
+            it.onBarSignal = null
             it.onLongPressWindowReached = null
             it.onScrollIdle = null
         }
@@ -484,20 +501,41 @@ class BrowserController(
         val oldTracking = runtimePolicy.smartAntiTrackingMode
         val oldVideoEnabled = runtimePolicy.videoAssistantEnabled
         val oldLightweight = runtimePolicy.lightweightAdBlockMode
+        val oldRawMode = runtimePolicy.rawEngineMode
         runtimePolicy = policy
         allowedHttpHosts = httpAllowedHosts
-        if (!policy.videoAssistantEnabled && oldVideoEnabled) {
+        if (!policy.videoAssistantEnabled && oldVideoEnabled || policy.rawEngineMode) {
             _videoState.value = WebVideoState()
             onVideoStateChanged?.invoke(_videoState.value)
         }
         val view = wpeView ?: return
+        (view as? AsmoWebView)?.updateEngineRuntimeFlags(
+            highRefreshEnabled = RefreshRatePolicy.effectiveHighRefreshEnabled(
+                highRefreshPref = policy.highRefreshRateEnabled,
+                batterySaverMode = policy.batterySaverMode,
+            ),
+            rawModeEnabled = policy.rawEngineMode,
+            peakRefreshRateHz = policy.peakRefreshRateHz,
+        )
+        if (policy.rawEngineMode) {
+            isPollScheduled = false
+            mainHandler.removeCallbacks(privacyAndVideoPollRunnable)
+            return
+        }
         if (isDestroyed || _state.value.isHomeScreen) return
         applyVisualAndLayoutPolicies(view)
-        if (reapplyShield || oldTracking != policy.smartAntiTrackingMode || oldLightweight != policy.lightweightAdBlockMode) {
+        if (oldRawMode || reapplyShield || oldTracking != policy.smartAntiTrackingMode || oldLightweight != policy.lightweightAdBlockMode) {
             applyShieldRules(view, _state.value.currentUrl)
         }
-        if (policy.videoAssistantEnabled && !oldVideoEnabled) {
+        if (policy.videoAssistantEnabled && (!oldVideoEnabled || oldRawMode)) {
             schedulePrivacyAndVideoPolling()
+        }
+    }
+
+    fun resetBarCollapseTrigger() {
+        val view = wpeView ?: return
+        if (!isDestroyed && !_state.value.isHomeScreen && !runtimePolicy.rawEngineMode) {
+            safeEvalJs(view, WebScrollJsScripts.RESET_SCROLL_DOWN_SIGNAL_CALL)
         }
     }
 
@@ -578,6 +616,7 @@ class BrowserController(
             footerLiftCssPx = barLiftCssPx,
             footerScrollPadCssPx = scrollPadCssPx,
         )
+        if (runtimePolicy.rawEngineMode) return
         val view = wpeView ?: return
         if (isDestroyed || _state.value.isHomeScreen) return
         val script = if (runtimePolicy.viewportMode == BottomBarViewportMode.SMART_FLOATING) {
@@ -677,7 +716,7 @@ class BrowserController(
                 progress = 0,
                 canGoBack = true,
                 scrollY = 0,
-                scrollDirection = WebScrollDirection.UP,
+                scrollDirection = WebScrollDirection.NONE,
                 scrollEventSeq = current.scrollEventSeq + 1,
                 blockedAdsCount = 0,
                 loadError = null,
@@ -892,9 +931,7 @@ class BrowserController(
         onCustomViewStateChanged = null
         onVideoStateChanged = null
         (wpeView as? AsmoWebView)?.let {
-            it.onScrollDirectionChanged = null
-            it.onPageAtTopChanged = null
-            it.onScrollYChanged = null
+            it.onBarSignal = null
             it.onLongPressWindowReached = null
             it.onScrollIdle = null
         }
@@ -925,6 +962,7 @@ class BrowserController(
     }
 
     private fun applyVisualAndLayoutPolicies(view: WPEView) {
+        if (runtimePolicy.rawEngineMode) return
         applyCurrentPageScale(view)
         if (!runtimePolicy.enableJavaScript || !lastJsPolicyEnabled) {
             lastJsPolicyEnabled = runtimePolicy.enableJavaScript
@@ -963,6 +1001,7 @@ class BrowserController(
     }
 
     private fun applyShieldRules(view: WPEView, url: String?) {
+        if (runtimePolicy.rawEngineMode) return
         val repo = shieldRepository ?: return
         val shieldState = repo.state.value
         val host = UrlResolver.extractRawHost(url.orEmpty())
@@ -980,12 +1019,13 @@ class BrowserController(
     }
 
     private fun schedulePrivacyAndVideoPolling() {
-        if (isDestroyed || isPollScheduled) return
+        if (isDestroyed || isPollScheduled || runtimePolicy.rawEngineMode) return
         isPollScheduled = true
         mainHandler.postDelayed(privacyAndVideoPollRunnable, 1200L)
     }
 
     private fun checkLongPressContextNow(view: WPEView) {
+        if (runtimePolicy.rawEngineMode) return
         safeEvalJs(view, WebPageJsScripts.READ_LONG_PRESS_CONTEXT_CALL) { raw ->
             val parsed = WebPageJsScripts.parseLongPressPayload(raw) ?: return@safeEvalJs
             onContextMenuRequested?.invoke(parsed)
@@ -993,6 +1033,7 @@ class BrowserController(
     }
 
     private fun pollPrivacyAndVideoTick(view: WPEView) {
+        if (runtimePolicy.rawEngineMode) return
         safeEvalJs(view, WebPageJsScripts.READ_PRIVACY_EVENTS_JS) { raw ->
             val clean = raw?.trim()?.let { str ->
                 if (str.startsWith("\"") && str.endsWith("\"")) {
@@ -1046,7 +1087,7 @@ class BrowserController(
     }
 
     private fun safeEvalJs(view: WPEView, script: String, callback: ((String?) -> Unit)? = null) {
-        if (isDestroyed || wpeView !== view || !view.isAttachedToWindow) return
+        if (isDestroyed || wpeView !== view || !view.isAttachedToWindow || runtimePolicy.rawEngineMode) return
         val asmo = view as? AsmoWebView
         if (asmo != null) {
             asmo.safeEvaluateJavascript(script, callback)

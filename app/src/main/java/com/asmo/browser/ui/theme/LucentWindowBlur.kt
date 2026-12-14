@@ -474,6 +474,7 @@ fun LucentBlurFloatingWindow(
             lastCorner == cornerInt &&
             lastBlur == blurRadiusPx
         if (unchanged) return@LaunchedEffect
+        val blurChanged = lastBlur != blurRadiusPx
         lastW = safeW
         lastH = safeH
         lastX = xOffsetPx
@@ -486,21 +487,23 @@ fun LucentBlurFloatingWindow(
         win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
 
         val existingBg = win.decorView.background as? GradientDrawable
-        val bgDrawable = if (existingBg != null) {
-            existingBg.cornerRadius = cornerRadiusPx
-            existingBg
+        if (existingBg != null) {
+            if (existingBg.cornerRadius != cornerRadiusPx) {
+                existingBg.cornerRadius = cornerRadiusPx
+                win.decorView.invalidateOutline()
+            }
         } else {
-            GradientDrawable().apply {
+            val bgDrawable = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = cornerRadiusPx
                 setColor(android.graphics.Color.TRANSPARENT)
             }
+            win.setBackgroundDrawable(bgDrawable)
+            win.decorView.outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
         }
-        win.setBackgroundDrawable(bgDrawable)
-        win.decorView.outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
         win.decorView.clipToOutline = cornerRadiusPx > 0.5f
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurChanged) {
             runCatching { win.setBackgroundBlurRadius(blurRadiusPx.coerceAtLeast(0)) }
         }
         val lp = win.attributes

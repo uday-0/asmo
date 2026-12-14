@@ -55,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.asmo.browser.AsmoApplication
 import com.asmo.browser.BuildConfig
 import com.asmo.browser.config.AppConfig
 import com.asmo.browser.engine.AppThemeMode
@@ -65,6 +66,7 @@ import com.asmo.browser.engine.FluidMotionStyle
 import com.asmo.browser.engine.HomeGradientPreset
 import com.asmo.browser.engine.LucentGlassIntensity
 import com.asmo.browser.engine.SearchEngine
+import com.asmo.browser.engine.SkiaRendererMode
 import com.asmo.browser.engine.TabHibernationPolicy
 import com.asmo.browser.shield.ShieldState
 import com.asmo.browser.ui.components.AsmoIcons
@@ -103,10 +105,15 @@ fun SettingsScreen(
     onSelectGlassIntensity: (LucentGlassIntensity) -> Unit,
     onSelectMotionStyle: (FluidMotionStyle) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
+    onToggleFloatingBarLiveBlur: (Boolean) -> Unit,
     onToggleVideoAssistant: (Boolean) -> Unit,
     onToggleBatterySaverMode: (Boolean) -> Unit,
     onSelectTabHibernationPolicy: (TabHibernationPolicy) -> Unit,
     onToggleLightweightAdBlockMode: (Boolean) -> Unit,
+    onSelectSkiaRendererMode: (SkiaRendererMode) -> Unit,
+    onToggleHighRefreshRate: (Boolean) -> Unit,
+    onToggleRawEngineMode: (Boolean) -> Unit,
+    onRestartForSkiaChange: () -> Unit,
     onOpenSecurityPrivacy: () -> Unit,
     onToggleShieldEnabled: (Boolean) -> Unit,
     onRemovePausedShieldDomain: (String) -> Unit,
@@ -340,6 +347,23 @@ fun SettingsScreen(
                                 if (it) haptics(HapticFeedbackType.TextHandleMove)
                             },
                         )
+
+                        SettingsDivider()
+
+                        SettingsSwitchRow(
+                            title = "Floating Bar Live Blur",
+                            subtitle = if (preferences.batterySaverMode || preferences.rawEngineMode) {
+                                "Paused while Battery Saver or Raw Engine Mode is active"
+                            } else {
+                                "Real-time SurfaceFlinger blur on bottom URL bar (off by default for locked 120Hz HWC scrolling)"
+                            },
+                            checked = preferences.floatingBarLiveBlur,
+                            activeAccent = activeAccent,
+                            onCheckedChange = {
+                                haptics(HapticFeedbackType.TextHandleMove)
+                                onToggleFloatingBarLiveBlur(it)
+                            },
+                        )
                     }
                 }
 
@@ -396,6 +420,86 @@ fun SettingsScreen(
                         SettingsDivider()
 
                         SettingsSwitchRow(
+                            title = "High Refresh Rate (120Hz)",
+                            subtitle = if (preferences.batterySaverMode) {
+                                "Temporarily capped for Battery Saver Mode"
+                            } else {
+                                "Request peak display & WPE surface refresh rate for smooth 120Hz scrolling"
+                            },
+                            checked = preferences.highRefreshRateEnabled,
+                            activeAccent = activeAccent,
+                            onCheckedChange = {
+                                haptics(HapticFeedbackType.TextHandleMove)
+                                onToggleHighRefreshRate(it)
+                            },
+                        )
+
+                        SettingsDivider()
+
+                        SettingsSegmentLabel("WPE Skia Renderer Mode")
+                        SettingsSegmentedPill(
+                            options = SkiaRendererMode.entries.map { it to it.shortLabel },
+                            selected = preferences.skiaRendererMode,
+                            activeAccent = activeAccent,
+                            onSelect = {
+                                haptics(HapticFeedbackType.TextHandleMove)
+                                onSelectSkiaRendererMode(it)
+                            },
+                        )
+                        Text(
+                            text = preferences.skiaRendererMode.description,
+                            fontFamily = GeistFontFamily,
+                            fontSize = 11.5.sp,
+                            color = palette.secondaryText,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+
+                        AnimatedVisibility(
+                            visible = preferences.skiaRendererMode != AsmoApplication.appliedSkiaRendererMode,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(activeAccent.copy(alpha = 0.13f))
+                                    .border(0.75.dp, activeAccent.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = "Restart required to apply Skia env setting",
+                                    fontFamily = GeistFontFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 12.sp,
+                                    color = palette.primaryText,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(activeAccent)
+                                        .clickable {
+                                            haptics(HapticFeedbackType.LongPress)
+                                            onRestartForSkiaChange()
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                ) {
+                                    Text(
+                                        text = "Restart Asmo to Apply",
+                                        fontFamily = GeistFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.5.sp,
+                                        color = palette.onActiveAccent(isPrivateMode),
+                                    )
+                                }
+                            }
+                        }
+
+                        SettingsDivider()
+
+                        SettingsSwitchRow(
                             title = "Lightweight Ad-Blocking Mode",
                             subtitle = "Apply pure CSS cosmetic hiding + pop-up protection without JS fetch/XHR interception for maximum scroll speed",
                             checked = preferences.lightweightAdBlockMode,
@@ -403,6 +507,19 @@ fun SettingsScreen(
                             onCheckedChange = {
                                 haptics(HapticFeedbackType.TextHandleMove)
                                 onToggleLightweightAdBlockMode(it)
+                            },
+                        )
+
+                        SettingsDivider()
+
+                        SettingsSwitchRow(
+                            title = "Raw Engine Mode (Zero JS / Zero Blur)",
+                            subtitle = "Diagnostic toggle: disable all injected JS & blur overlays to test pure WPEView + Skia scrolling",
+                            checked = preferences.rawEngineMode,
+                            activeAccent = activeAccent,
+                            onCheckedChange = {
+                                haptics(HapticFeedbackType.TextHandleMove)
+                                onToggleRawEngineMode(it)
                             },
                         )
                     }

@@ -78,6 +78,8 @@ import com.asmo.browser.downloads.DownloadRecord
 import com.asmo.browser.engine.AppThemeMode
 import com.asmo.browser.engine.AsmoWebView
 import com.asmo.browser.engine.BookmarkEntry
+import com.asmo.browser.engine.BottomBarCollapseStateMachine
+import com.asmo.browser.engine.BottomBarEvent
 import com.asmo.browser.engine.BottomBarViewportMode
 import com.asmo.browser.engine.BrowserProfile
 import com.asmo.browser.engine.BrowserTab
@@ -90,9 +92,10 @@ import com.asmo.browser.engine.PendingSslWarning
 import com.asmo.browser.engine.PendingWebContextMenu
 import com.asmo.browser.engine.ProfileIconKey
 import com.asmo.browser.engine.SearchEngine
+import com.asmo.browser.engine.SkiaRendererMode
 import com.asmo.browser.engine.SmartAntiTrackingMode
 import com.asmo.browser.engine.TabHibernationPolicy
-import com.asmo.browser.engine.WebScrollDirection
+import com.asmo.browser.engine.WebBarSignal
 import com.asmo.browser.history.HistoryEntry
 import com.asmo.browser.ui.components.AsmoIcons
 import com.asmo.browser.ui.components.BottomBarMode
@@ -425,10 +428,16 @@ fun BrowserScreen(
     onSelectGlassIntensity: (LucentGlassIntensity) -> Unit,
     onSelectMotionStyle: (FluidMotionStyle) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
+    onToggleFloatingBarLiveBlur: (Boolean) -> Unit,
     onToggleVideoAssistant: (Boolean) -> Unit,
     onToggleBatterySaverMode: (Boolean) -> Unit,
     onSelectTabHibernationPolicy: (TabHibernationPolicy) -> Unit,
     onToggleLightweightAdBlockMode: (Boolean) -> Unit,
+    onSelectSkiaRendererMode: (SkiaRendererMode) -> Unit,
+    onToggleHighRefreshRate: (Boolean) -> Unit,
+    onToggleRawEngineMode: (Boolean) -> Unit,
+    onRestartForSkiaChange: () -> Unit,
+    onResetBarCollapseTrigger: () -> Unit,
     onSelectSmartAntiTracking: (SmartAntiTrackingMode) -> Unit,
     onToggleHttpsFirst: (Boolean) -> Unit,
     onToggleGpcAndDnt: (Boolean) -> Unit,
@@ -525,8 +534,14 @@ fun BrowserScreen(
     )
 
     LaunchedEffect(activeTabId, isTabOverviewOpen, isHomeScreen) {
-        if (bottomBarMode != BottomBarMode.EDITING_URL) {
-            bottomBarMode = BottomBarMode.EXPANDED_BAR
+        if (bottomBarMode != BottomBarMode.EDITING_URL || isHomeScreen) {
+            bottomBarMode = BottomBarCollapseStateMachine.reduce(
+                bottomBarMode,
+                BottomBarEvent.NavigatedHomeOrNewTab,
+            )
+            if (!isHomeScreen) {
+                onResetBarCollapseTrigger()
+            }
         }
         val tabSwitchedOrExitedOverview = !isTabOverviewOpen &&
             (activeTabId != previousRenderedTabId || wasOverviewOpen)
@@ -564,19 +579,26 @@ fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(activeTab?.id, activeTab?.scrollEventSeq, isHomeScreen) {
-        if (bottomBarMode == BottomBarMode.EDITING_URL) return@LaunchedEffect
+    LaunchedEffect(activeTab?.id, activeTab?.barSignalSeq, isHomeScreen) {
         if (isHomeScreen) {
-            bottomBarMode = BottomBarMode.EXPANDED_BAR
+            bottomBarMode = BottomBarCollapseStateMachine.reduce(
+                bottomBarMode,
+                BottomBarEvent.NavigatedHomeOrNewTab,
+            )
             return@LaunchedEffect
         }
-        when (activeTab?.scrollDirection) {
-            WebScrollDirection.DOWN -> bottomBarMode = BottomBarMode.COLLAPSED_PILL
-            WebScrollDirection.UP -> bottomBarMode = BottomBarMode.EXPANDED_BAR
-            WebScrollDirection.NONE,
+        val event: BottomBarEvent = when (activeTab?.barSignal) {
+            WebBarSignal.COLLAPSE_SCROLL_DOWN -> BottomBarEvent.ScrollDownPastDeadzone(isHomeScreen = false)
+            WebBarSignal.COLLAPSE_CONTENT_TAP -> BottomBarEvent.WebContentTapped(
+                isHomeScreen = false,
+                isEditableInput = false,
+            )
+            WebBarSignal.EXPAND_REACHED_TOP -> BottomBarEvent.ReachedTopOfPage(isHomeScreen = false)
+            WebBarSignal.NONE,
             null,
-            -> Unit
+            -> return@LaunchedEffect
         }
+        bottomBarMode = BottomBarCollapseStateMachine.reduce(bottomBarMode, event)
     }
 
     val isFullScreenOverlayOpen = isTabOverviewOpen ||
@@ -743,9 +765,9 @@ fun BrowserScreen(
             // Isolated WPEView Host (never recomposes on scroll collapse, load progress, or bar animations!)
             val webHostLiveFlags = remember { WebHostLiveFlags() }
             webHostLiveFlags.canPullToRefresh = !isHomeScreen &&
-                (activeTab?.isAtTop != false) &&
                 !isOverlayBlockingWeb &&
-                !isVideoFullscreen
+                !isVideoFullscreen &&
+                !workspaceState.preferences.rawEngineMode
             val onPullFractionStable = remember {
                 { frac: Float ->
                     if (!isPullRefreshingSpin) {
@@ -1028,18 +1050,31 @@ fun BrowserScreen(
                     mode = bottomBarMode,
                     gestureBridge = gestureBridge,
                     onExpandFromCollapsed = {
-                        bottomBarMode = BottomBarMode.EXPANDED_BAR
+                        bottomBarMode = BottomBarCollapseStateMachine.reduce(
+                            bottomBarMode,
+                            BottomBarEvent.CollapsedPillTapped,
+                        )
+                        onResetBarCollapseTrigger()
                     },
                     onBeginEditAddress = {
-                        bottomBarMode = BottomBarMode.EDITING_URL
+                        bottomBarMode = BottomBarCollapseStateMachine.reduce(
+                            bottomBarMode,
+                            BottomBarEvent.UrlZoneTapped,
+                        )
                     },
                     onCancelEditAddress = {
                         dismissFocusAndKeyboard()
-                        bottomBarMode = BottomBarMode.EXPANDED_BAR
+                        bottomBarMode = BottomBarCollapseStateMachine.reduce(
+                            bottomBarMode,
+                            BottomBarEvent.SubmitOrCancelEdit,
+                        )
                     },
                     onSubmitAddress = { query ->
                         onSubmitAddress(query)
-                        bottomBarMode = BottomBarMode.EXPANDED_BAR
+                        bottomBarMode = BottomBarCollapseStateMachine.reduce(
+                            bottomBarMode,
+                            BottomBarEvent.SubmitOrCancelEdit,
+                        )
                     },
                     onBack = {
                         bottomBarMode = BottomBarMode.EXPANDED_BAR
@@ -1177,10 +1212,15 @@ fun BrowserScreen(
                     onSelectGlassIntensity = onSelectGlassIntensity,
                     onSelectMotionStyle = onSelectMotionStyle,
                     onToggleHaptics = onToggleHaptics,
+                    onToggleFloatingBarLiveBlur = onToggleFloatingBarLiveBlur,
                     onToggleVideoAssistant = onToggleVideoAssistant,
                     onToggleBatterySaverMode = onToggleBatterySaverMode,
                     onSelectTabHibernationPolicy = onSelectTabHibernationPolicy,
                     onToggleLightweightAdBlockMode = onToggleLightweightAdBlockMode,
+                    onSelectSkiaRendererMode = onSelectSkiaRendererMode,
+                    onToggleHighRefreshRate = onToggleHighRefreshRate,
+                    onToggleRawEngineMode = onToggleRawEngineMode,
+                    onRestartForSkiaChange = onRestartForSkiaChange,
                     onOpenSecurityPrivacy = { isSecurityPrivacyOpen = true },
                     onToggleShieldEnabled = onToggleShieldEnabled,
                     onRemovePausedShieldDomain = onRemovePausedShieldDomain,
